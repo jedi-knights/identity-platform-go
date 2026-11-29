@@ -13,6 +13,7 @@ type Config struct {
 	Server              ServerConfig                     `mapstructure:"server"`
 	JWT                 JWTConfig                        `mapstructure:"jwt"`
 	Token               TokenConfig                      `mapstructure:"token"`
+	SessionToken        SessionTokenConfig               `mapstructure:"session_token"`
 	AuthorizationCode   AuthorizationCodeConfig          `mapstructure:"authorization_code"`
 	LoginChallenge      LoginChallengeConfig             `mapstructure:"login_challenge"`
 	PAR                 PushedAuthorizationRequestConfig `mapstructure:"pushed_authorization_request"`
@@ -184,6 +185,18 @@ type TokenConfig struct {
 	RateLimitPerMinute int `mapstructure:"rate_limit_per_minute"` // AUTH_TOKEN_RATE_LIMIT_PER_MINUTE
 }
 
+// SessionTokenConfig holds the lifetime for session tokens minted via
+// POST /internal/mint-session-token. Serves first-party onboarded apps
+// whose end users sign in via an email + password form hosted on the
+// relying app's own domain (NOT an OAuth grant — see ADR-0030).
+//
+// Default 86400 seconds (24h) — short enough that a stolen cookie
+// stops working the next day, long enough that a typical user does not
+// re-authenticate on every visit.
+type SessionTokenConfig struct {
+	TTLSeconds int `mapstructure:"ttl_seconds"` // AUTH_SESSION_TOKEN_TTL_SECONDS
+}
+
 // AuthorizationCodeConfig holds the lifetime for OAuth 2.1 authorization
 // codes (ADR-0009). The default of 60 seconds is the tight bound that limits
 // the exfiltration-then-redeem window.
@@ -309,6 +322,7 @@ func Load() (*Config, error) {
 	v.SetDefault("token.rate_limit_per_minute", 0)     // AUTH_TOKEN_RATE_LIMIT_PER_MINUTE — 0 disables
 	v.SetDefault("token.ttl_seconds", 300)
 	v.SetDefault("token.refresh_token_ttl_seconds", 604800)
+	v.SetDefault("session_token.ttl_seconds", 86400)              // AUTH_SESSION_TOKEN_TTL_SECONDS — 24h default
 	v.SetDefault("authorization_code.ttl_seconds", 60)            // ADR-0009 §"Authorization code shape"
 	v.SetDefault("login_challenge.ttl_seconds", 300)              // ADR-0011 §"The login-challenge handoff"
 	v.SetDefault("pushed_authorization_request.ttl_seconds", 90)  // ADR-0021, RFC 9126

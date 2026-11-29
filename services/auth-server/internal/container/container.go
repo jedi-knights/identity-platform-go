@@ -103,6 +103,8 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, userInfoHandlerProvider)
 	platform.Register(c, metadataBuilderProvider)
 	platform.Register(c, metadataHandlerProvider)
+	platform.Register(c, sessionTokenServiceProvider)
+	platform.Register(c, sessionTokenHandlerProvider)
 
 	if err := c.Bootstrap(ctx); err != nil {
 		return nil, fmt.Errorf("bootstrapping container: %w", err)
@@ -836,6 +838,35 @@ func metadataHandlerProvider(ctx context.Context, c *platform.Container) (*inbou
 func tokenTTLs(cfg *config.Config) (time.Duration, time.Duration) {
 	return time.Duration(cfg.Token.TTLSeconds) * time.Second,
 		time.Duration(cfg.Token.RefreshTokenTTLSeconds) * time.Second
+}
+
+// sessionTokenServiceProvider wires the POST /internal/mint-session-token
+// orchestrator (ADR-0030). Returns nil when AUTH_IDENTITY_SERVICE_URL is
+// unset — the handler then nil-resolves and the route is not registered.
+// Nil-safe for every deployment that doesn't onboard a first-party
+// password-form app.
+func sessionTokenServiceProvider(ctx context.Context, c *platform.Container) (*application.SessionTokenService, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	userAuth, _ := platform.Resolve[ports.UserAuthenticator](ctx, c)
+	claims, _ := platform.Resolve[ports.UserClaimsFetcher](ctx, c)
+	if userAuth == nil || claims == nil {
+		return nil, nil
+	}
+	gen := platform.MustResolve[application.TokenGenerator](ctx, c)
+	ttl := time.Duration(cfg.SessionToken.TTLSeconds) * time.Second
+	return application.NewSessionTokenService(userAuth, claims, gen, cfg.JWT.Issuer, ttl), nil
+}
+
+// sessionTokenHandlerProvider wires the HTTP handler for
+// POST /internal/mint-session-token. Returns nil when the service
+// provider returned nil, so the router skips route registration.
+func sessionTokenHandlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.SessionTokenHandler, error) {
+	svc, _ := platform.Resolve[*application.SessionTokenService](ctx, c)
+	if svc == nil {
+		return nil, nil
+	}
+	log := platform.MustResolve[logging.Logger](ctx, c)
+	return inboundhttp.NewSessionTokenHandler(svc, log), nil
 }
 
 // devClients returns a seed client for local development only.

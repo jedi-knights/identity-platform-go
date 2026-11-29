@@ -27,10 +27,14 @@ import (
 // registered (ADR-0022 requires AUTH_LOGIN_UI_URL so the endpoint has a
 // verification page to advertise).
 //
+// sessionToken may be nil — when nil, POST /internal/mint-session-token
+// is not registered (requires AUTH_IDENTITY_SERVICE_URL so the handler
+// can validate credentials). ADR-0030.
+//
 // Per-IP rate limiting on /oauth/token, /oauth/authorize, and
 // /oauth/introspect lives inside each handler via Handler.rateLimiter
 // — configured at composition root via Handler.WithRateLimit.
-func NewRouter(h *Handler, jwks *JWKSHandler, userInfo *UserInfoHandler, metadata *MetadataHandler, deviceAuth *DeviceAuthorizationHandler, logger logging.Logger) http.Handler {
+func NewRouter(h *Handler, jwks *JWKSHandler, userInfo *UserInfoHandler, metadata *MetadataHandler, deviceAuth *DeviceAuthorizationHandler, sessionToken *SessionTokenHandler, logger logging.Logger) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /oauth/token", h.Token)
@@ -72,6 +76,12 @@ func NewRouter(h *Handler, jwks *JWKSHandler, userInfo *UserInfoHandler, metadat
 		// endpoint; the builder produces an OIDC-flavoured document
 		// only when OIDC mode is active.
 		mux.HandleFunc("GET /.well-known/openid-configuration", metadata.OIDCMetadata)
+	}
+	if sessionToken != nil {
+		// 6PN-only: first-party onboarded apps call this with
+		// {email,password,audience} to mint a short-lived access JWT.
+		// NOT an OAuth grant — see ADR-0030.
+		mux.HandleFunc("POST /internal/mint-session-token", sessionToken.Mint)
 	}
 
 	// Apply the platform middleware stack (RequestID → TraceID → Recovery → Logging).
