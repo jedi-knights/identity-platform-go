@@ -53,6 +53,102 @@ func TestRS256TokenGenerator_Generate_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestRS256TokenGenerator_PerTokenAudienceOverridesDefault pins the
+// behaviour that distinguishes session_token_service (first-party apps
+// minted with distinct audiences on one deployment) from the legacy
+// grant types (one deployment-wide audience from AUTH_JWT_AUDIENCE).
+// When token.Audience is non-empty the generator uses it; else it falls
+// back to the generator's deployment-wide audience. See ADR-0030.
+func TestRS256TokenGenerator_PerTokenAudienceOverridesDefault(t *testing.T) {
+	// Arrange — generator with a default audience, token with a
+	// per-request audience override.
+	ks := newTestKeySet(t, "kid-aud-test")
+	gen := application.NewRS256TokenGenerator(ks, "test-issuer", []string{"deployment-default-aud"})
+	now := time.Now().Truncate(time.Second)
+	tok := &domain.Token{
+		ID:        "tok-aud",
+		Subject:   "user-1",
+		Audience:  []string{"cutline"},
+		IssuedAt:  now,
+		ExpiresAt: now.Add(time.Hour),
+		TokenType: domain.TokenTypeBearer,
+	}
+
+	// Act
+	raw, err := gen.Generate(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	parsed, _, err := new(jwt.Parser).ParseUnverified(raw, jwt.MapClaims{})
+	if err != nil {
+		t.Fatalf("ParseUnverified: %v", err)
+	}
+
+	// Assert — aud in the JWT must be the per-token value, not the
+	// deployment default.
+	assertAudience(t, parsed.Claims.(jwt.MapClaims), "cutline") //nolint:errcheck // test assertion on known-good parse.
+}
+
+// TestRS256TokenGenerator_FallsBackToDefaultAudience pins the
+// legacy-grant behaviour: when token.Audience is empty, the generator
+// uses its deployment-wide default. Every existing grant strategy
+// (client_credentials, authorization_code, refresh_token, device_code,
+// token_exchange, saml_bearer) leaves token.Audience nil, so this is
+// the path all of them take.
+func TestRS256TokenGenerator_FallsBackToDefaultAudience(t *testing.T) {
+	// Arrange
+	ks := newTestKeySet(t, "kid-aud-default")
+	gen := application.NewRS256TokenGenerator(ks, "test-issuer", []string{"thecutline.app"})
+	now := time.Now().Truncate(time.Second)
+	tok := &domain.Token{
+		ID:      "tok-no-aud",
+		Subject: "client-a",
+		// Audience left nil — legacy strategies never populate it.
+		IssuedAt:  now,
+		ExpiresAt: now.Add(time.Hour),
+		TokenType: domain.TokenTypeBearer,
+	}
+
+	// Act
+	raw, err := gen.Generate(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	parsed, _, err := new(jwt.Parser).ParseUnverified(raw, jwt.MapClaims{})
+	if err != nil {
+		t.Fatalf("ParseUnverified: %v", err)
+	}
+
+	// Assert — aud falls back to the deployment default.
+	assertAudience(t, parsed.Claims.(jwt.MapClaims), "thecutline.app") //nolint:errcheck // test assertion on known-good parse.
+}
+
+// assertAudience fails the test unless the JWT's "aud" claim contains
+// exactly the single expected value. Standard JWT encoding yields
+// either a string (one audience) or []any (multiple); both forms are
+// accepted so the test is shape-insensitive.
+func assertAudience(t *testing.T, claims jwt.MapClaims, want string) {
+	t.Helper()
+	aud, ok := claims["aud"]
+	if !ok {
+		t.Errorf("aud claim missing, want %q", want)
+		return
+	}
+	if s, isStr := aud.(string); isStr {
+		if s != want {
+			t.Errorf("aud = %q, want %q", s, want)
+		}
+		return
+	}
+	if slice, isSlice := aud.([]any); isSlice {
+		if len(slice) != 1 || slice[0] != want {
+			t.Errorf("aud = %v, want [%q]", slice, want)
+		}
+		return
+	}
+	t.Errorf("aud has unexpected type %T: %v", aud, aud)
+}
+
 func TestRS256TokenGenerator_Generate_CarriesKIDHeader(t *testing.T) {
 	// Arrange
 	ks := newTestKeySet(t, "kid-header-test")

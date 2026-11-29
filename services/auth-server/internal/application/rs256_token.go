@@ -43,14 +43,29 @@ func NewRS256TokenGenerator(keys *domain.KeySet, issuer string, audience []strin
 // Generate signs the domain Token as an RS256 JWT using the current signing
 // key. The resulting JWT carries typ:"at+jwt" (RFC 9068 §2.1) and kid (RFC 7517
 // §4.5) in the JOSE header.
+//
+// Audience resolution: when the token carries a non-empty Audience, it
+// overrides the deployment-wide g.audience. The generator was built
+// around the "one deployment, one audience" invariant of the original
+// grant types (client_credentials, authorization_code, refresh_token,
+// device_code, token_exchange, saml_bearer) — all of which mint for the
+// same resource server named by AUTH_JWT_AUDIENCE. Per-request audience
+// was added when session_token_service introduced
+// /internal/mint-session-token, which mints distinct audiences for each
+// onboarded first-party app (cutline, future apps) against the same
+// signing key.
 func (g *RS256TokenGenerator) Generate(_ context.Context, token *domain.Token) (string, error) {
+	audience := g.audience
+	if len(token.Audience) > 0 {
+		audience = token.Audience
+	}
 	claims := jwtutil.NewClaims(jwtutil.ClaimsConfig{
 		Issuer:               g.issuer,
 		Subject:              token.Subject,
 		TokenID:              token.ID,
 		ClientID:             token.ClientID,
 		Scope:                strings.Join(token.Scopes, " "),
-		Audience:             g.audience,
+		Audience:             audience,
 		Roles:                token.Roles,
 		Permissions:          token.Permissions,
 		ActorType:            string(token.ActorType),
