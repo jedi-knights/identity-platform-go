@@ -51,16 +51,25 @@ kill_timeout   = "30s"
   # auth-server treats both URLs as nil-safe and falls back to the
   # non-federated paths.
 
-# Public HTTP routing. Phase 1 posture: auto_stop_machines = "stop" keeps
-# the bill at ~$0 during idle windows; auth-server is hit infrequently
-# enough that cold-start latency on the first token request is acceptable.
-# force_https redirects http://jk-auth-server.fly.dev/* → https automatically.
+# Public HTTP routing. Prior Phase 1 posture kept auto_stop_machines =
+# "stop" + min_machines_running = 0 because every caller reached auth-
+# server through the public edge, which auto-starts a suspended machine
+# on inbound HTTPS. First-party onboarded apps (e.g. cutline's gateway)
+# now call /internal/mint-session-token over 6PN
+# (http://jk-auth-server.internal:8080/...). 6PN direct TCP bypasses
+# the edge proxy, so a suspended machine simply fails the connection
+# and the caller sees a 502 instead of a cold-start-then-200. Keeping
+# one machine always running is the cheapest durable fix (~$2/mo for a
+# shared-cpu-1x) and removes a sign-in-time race from every onboarded
+# app. If you add a second region later, raise this to match min-per-
+# region expectations. force_https redirects http://jk-auth-server.fly.dev/*
+# → https automatically.
 [http_service]
   internal_port        = 8080
   force_https          = true
   auto_stop_machines   = "stop"
   auto_start_machines  = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes            = ["app"]
 
   # Fly's edge-level HTTP check runs at the same cadence/timeout as the
