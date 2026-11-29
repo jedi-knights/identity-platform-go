@@ -107,7 +107,11 @@ func buildRouter(ctx context.Context, ctr *platform.Container, logger logging.Lo
 	// DeviceAuthorizationHandler is nil-resolved when AUTH_LOGIN_UI_URL is
 	// unset (ADR-0022).
 	deviceAuth := platform.MustResolve[*inboundhttp.DeviceAuthorizationHandler](ctx, ctr)
-	mux := inboundhttp.NewRouter(handler, jwks, userInfo, metadata, deviceAuth, logger)
+	// SessionTokenHandler is nil-resolved when AUTH_IDENTITY_SERVICE_URL
+	// is unset — first-party password-form onboarding is not available
+	// for that deployment (ADR-0030).
+	sessionToken := platform.MustResolve[*inboundhttp.SessionTokenHandler](ctx, ctr)
+	mux := inboundhttp.NewRouter(handler, jwks, userInfo, metadata, deviceAuth, sessionToken, logger)
 	// otelhttp wraps the router so every inbound request becomes a
 	// server span; traceparent headers from the client are honoured by
 	// the W3C TraceContext propagator that go-platform/otel registers.
