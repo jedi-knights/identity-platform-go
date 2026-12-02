@@ -52,6 +52,12 @@ type LoginChallenge struct {
 	// regardless of what was requested here.
 	AcrValues []string
 
+	// Resources is the RFC 8707 §2 resource-indicator set from the
+	// authorize request (ADR-0030), carried through the login handoff so
+	// /internal/issue-code can bind it to the minted authorization code.
+	// Nil when the request named no resource.
+	Resources []string
+
 	// SessionID is populated by login-ui after a successful sign-in. The
 	// /internal/issue-code handler cross-checks it against the SSO session
 	// cookie carried on the same call to prevent a stolen challenge ID

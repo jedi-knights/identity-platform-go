@@ -550,7 +550,15 @@ func (h *Handler) validateAndPersistChallenge(w http.ResponseWriter, r *http.Req
 		redirectAuthorizeError(w, r, req.RedirectURI, req.State, "invalid_authorization_details", err.Error(), h.authorize.Issuer)
 		return
 	}
-	h.persistChallengeAndRedirect(w, r, req, details)
+	resources, err := domain.ParseResourceIndicators(req.Resources)
+	if err != nil {
+		// RFC 8707 §2 (ADR-0030) — a malformed resource is reported via
+		// the same redirect-based channel as the other authorize-time
+		// parameter errors.
+		redirectAuthorizeError(w, r, req.RedirectURI, req.State, string(invalidTarget), err.Error(), h.authorize.Issuer)
+		return
+	}
+	h.persistChallengeAndRedirect(w, r, req, details, resources)
 }
 
 // IssueCode handles POST /internal/issue-code per ADR-0011.
@@ -667,6 +675,10 @@ func (h *Handler) mintAndRespond(w http.ResponseWriter, r *http.Request, challen
 		CodeChallenge:       challenge.CodeChallenge,
 		CodeChallengeMethod: challenge.CodeChallengeMethod,
 		Nonce:               challenge.Nonce,
+		// ADR-0030: the RFC 8707 resources captured at /oauth/authorize
+		// follow the challenge into the code, so redemption can narrow
+		// within them and never past them.
+		Resources: challenge.Resources,
 		// ADR-0017: the granted-details captured at /oauth/authorize
 		// follow the challenge into the code. Today this is the
 		// full request — no consent narrowing yet. When the consent
@@ -714,10 +726,17 @@ type authorizeRequest struct {
 	// [domain.ParseAuthorizationDetails] in the Authorize handler before
 	// it lands on the LoginChallenge.
 	AuthorizationDetails string
+	// Resources holds the raw, repeatable RFC 8707 `resource` parameter
+	// values (ADR-0030). Unlike every other field here this one is a
+	// slice, because RFC 8707 §2 permits the parameter more than once;
+	// domain.ParseResourceIndicators validates it in the Authorize
+	// handler before it lands on the LoginChallenge.
+	Resources []string
 }
 
 func parseAuthorizeRequest(r *http.Request) authorizeRequest {
-	return parseAuthorizeRequestFrom(r.URL.Query().Get)
+	q := r.URL.Query()
+	return parseAuthorizeRequestFrom(q.Get, func(k string) []string { return q[k] })
 }
 
 // parsePARRequest reads the identical set of fields from a POST /oauth/par
@@ -726,10 +745,14 @@ func parseAuthorizeRequest(r *http.Request) authorizeRequest {
 // request." Sharing parseAuthorizeRequestFrom means the field list exists
 // in exactly one place regardless of transport.
 func parsePARRequest(r *http.Request) authorizeRequest {
-	return parseAuthorizeRequestFrom(r.FormValue)
+	return parseAuthorizeRequestFrom(r.FormValue, func(k string) []string { return r.Form[k] })
 }
 
-func parseAuthorizeRequestFrom(get func(string) string) authorizeRequest {
+// parseAuthorizeRequestFrom reads the authorize parameter set from either a
+// query string or a form body. It takes two accessors because RFC 8707's
+// `resource` is the one repeatable parameter in the set — get covers the
+// single-valued fields, getAll covers that one.
+func parseAuthorizeRequestFrom(get func(string) string, getAll func(string) []string) authorizeRequest {
 	return authorizeRequest{
 		ResponseType:         get("response_type"),
 		ClientID:             get("client_id"),
@@ -743,6 +766,7 @@ func parseAuthorizeRequestFrom(get func(string) string) authorizeRequest {
 		MaxAge:               get("max_age"),
 		AcrValues:            get("acr_values"),
 		AuthorizationDetails: get("authorization_details"),
+		Resources:            getAll("resource"),
 	}
 }
 
@@ -766,7 +790,31 @@ func authorizeRequestFromPAR(par *domain.PushedAuthorizationRequest) authorizeRe
 		Prompt:               par.Prompt,
 		MaxAge:               par.MaxAge,
 		AuthorizationDetails: par.AuthorizationDetails,
+		// RFC 8707 resource indicators survive the PAR round trip as a
+		// space-joined string (ADR-0030). Space is not legal in a URI
+		// without percent-encoding and ParseResourceIndicators rejects
+		// anything unparseable, so splitting on it cannot corrupt a
+		// value that was valid when pushed.
+		Resources: splitStoredResources(par.Resource),
 	}
+}
+
+// splitStoredResources reverses joinResourcesForStorage. Returns nil for an
+// empty input so an absent parameter stays absent rather than becoming a
+// one-element slice holding "".
+func splitStoredResources(stored string) []string {
+	if stored == "" {
+		return nil
+	}
+	return strings.Fields(stored)
+}
+
+// joinResourcesForStorage flattens the repeatable `resource` parameter for
+// domain.PushedAuthorizationRequest, whose fields deliberately mirror the
+// raw form values as strings (RFC 9126 §2.1 / ADR-0021) so one pipeline
+// re-parses them regardless of transport.
+func joinResourcesForStorage(resources []string) string {
+	return strings.Join(resources, " ")
 }
 
 // redirectURIMatches enforces the exact-match policy from ADR-0009 — no
@@ -834,6 +882,7 @@ func (h *Handler) persistChallengeAndRedirect(
 	r *http.Request,
 	req authorizeRequest,
 	details []domain.AuthorizationDetail,
+	resources []string,
 ) {
 	id, err := h.generateOpaqueID()
 	if err != nil {
@@ -856,6 +905,7 @@ func (h *Handler) persistChallengeAndRedirect(
 		MaxAge:               maxAge,
 		AcrValues:            parseScopes(req.AcrValues),
 		AuthorizationDetails: details,
+		Resources:            resources,
 		CreatedAt:            now,
 		ExpiresAt:            now.Add(h.authorize.ChallengeTTL),
 	}
@@ -985,6 +1035,7 @@ func (h *Handler) savePARAndRespond(w http.ResponseWriter, r *http.Request, req 
 		Prompt:               req.Prompt,
 		MaxAge:               req.MaxAge,
 		AuthorizationDetails: req.AuthorizationDetails,
+		Resource:             joinResourcesForStorage(req.Resources),
 		CreatedAt:            now,
 		ExpiresAt:            now.Add(h.authorize.PARTTL),
 	}

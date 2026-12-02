@@ -2159,3 +2159,187 @@ func TestToken_OmittedResource_LeavesResourcesNil(t *testing.T) {
 		t.Errorf("Resources = %q, want nil when the parameter is omitted", issuer.lastReq.Resources)
 	}
 }
+
+// --- ADR-0030: /oauth/authorize binds resources to the challenge ---
+
+func TestAuthorize_ResourceParameter_PersistedOnChallenge(t *testing.T) {
+	// Arrange
+	repo := &fakeChallengeRepo{}
+	q := validAuthorizeQuery()
+	q.Add("resource", "https://a.example.com")
+	q.Add("resource", "https://b.example.com")
+	h := newAuthorizeTestHandler(t, newAuthorizeClient(), repo)
+	r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.Authorize(w, r)
+
+	// Assert
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body = %s", w.Code, w.Body.String())
+	}
+	if repo.lastSaved == nil {
+		t.Fatal("expected Save to be invoked")
+	}
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	got := repo.lastSaved.Resources
+	if len(got) != len(want) {
+		t.Fatalf("challenge.Resources = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("challenge.Resources = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestAuthorize_MalformedResource_RedirectsWithInvalidTarget(t *testing.T) {
+	// RFC 8707 §2 — a fragment makes the value malformed. Reported via the
+	// same redirect-based error channel as other authorize-time errors.
+	// Arrange
+	repo := &fakeChallengeRepo{}
+	q := validAuthorizeQuery()
+	q.Set("resource", "https://a.example.com/#frag")
+	h := newAuthorizeTestHandler(t, newAuthorizeClient(), repo)
+	r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+q.Encode(), nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.Authorize(w, r)
+
+	// Assert
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", w.Code)
+	}
+	u, _ := url.Parse(w.Header().Get("Location"))
+	if got := u.Query().Get("error"); got != "invalid_target" {
+		t.Errorf("error = %q, want invalid_target", got)
+	}
+	if repo.lastSaved != nil {
+		t.Error("Save was invoked despite a malformed resource parameter")
+	}
+}
+
+func TestAuthorize_OmittedResource_PersistsNilSlice(t *testing.T) {
+	// Backwards compatibility — RFC 8707 §2 makes the parameter optional.
+	// Arrange
+	repo := &fakeChallengeRepo{}
+	h := newAuthorizeTestHandler(t, newAuthorizeClient(), repo)
+	r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+validAuthorizeQuery().Encode(), nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.Authorize(w, r)
+
+	// Assert
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body = %s", w.Code, w.Body.String())
+	}
+	if repo.lastSaved == nil {
+		t.Fatal("expected Save to be invoked")
+	}
+	if repo.lastSaved.Resources != nil {
+		t.Errorf("challenge.Resources = %q, want nil when omitted", repo.lastSaved.Resources)
+	}
+}
+
+func TestIssueCode_ForwardsResourcesFromChallenge(t *testing.T) {
+	// ADR-0030: the RFC 8707 resources captured at /oauth/authorize must
+	// follow the LoginChallenge onto the IssueCodeRequest, or the minted
+	// code would bind nothing and redemption could not narrow within it.
+	// Arrange
+	challenge := storedChallenge()
+	challenge.Resources = []string{"https://a.example.com"}
+	repo := &fakeChallengeReader{seeded: challenge}
+	issuer := &fakeAuthCodeIssuer{codeToMint: "minted-code-abc"}
+	h := newIssueCodeHandler(t, repo, issuer)
+	body := `{"login_challenge":"ch-1","session_id":"user-42","consent_granted":["openid","profile"]}`
+
+	// Act
+	w := postIssueCode(t, h, "service-token-secret", body)
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
+	}
+	got := issuer.lastReq.Resources
+	if len(got) != 1 || got[0] != "https://a.example.com" {
+		t.Errorf("IssueCodeRequest.Resources = %q, want [https://a.example.com]", got)
+	}
+}
+
+// --- ADR-0030: resources survive the RFC 9126 PAR round trip ---
+
+func TestPushAuthorize_StoresResourceParameter(t *testing.T) {
+	// Arrange
+	repo := &fakePARRepo{}
+	h := newPARTestHandler(t, &fakeClientAuth{client: parClient()}, repo)
+	form := validPARForm()
+	form["resource"] = []string{"https://a.example.com", "https://b.example.com"}
+
+	// Act
+	w := postPAR(t, h, form)
+
+	// Assert
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body = %s", w.Code, w.Body.String())
+	}
+	if repo.lastSaved == nil {
+		t.Fatal("expected Save to be invoked")
+	}
+	if got := repo.lastSaved.Resource; got != "https://a.example.com https://b.example.com" {
+		t.Errorf("stored Resource = %q, want the two values space-joined", got)
+	}
+}
+
+// The round trip that matters: a request pushed with `resource` must arrive at
+// /oauth/authorize carrying the same values, or a PAR client would silently
+// lose the audience restriction it asked for.
+func TestAuthorize_WithRequestURI_RecoversPushedResources(t *testing.T) {
+	// Arrange
+	challengeRepo := &fakeChallengeRepo{}
+	parRepo := &fakePARRepo{consumeResp: &domain.PushedAuthorizationRequest{
+		RequestURI:          "urn:ietf:params:oauth:request_uri:abc",
+		ClientID:            "client-a",
+		ResponseType:        "code",
+		RedirectURI:         "https://rp.example.com/cb",
+		Scope:               "read",
+		State:               "state-xyz",
+		CodeChallenge:       "challenge-value",
+		CodeChallengeMethod: "S256",
+		Resource:            "https://a.example.com https://b.example.com",
+	}}
+	logger := logging.New(logging.Config{Output: io.Discard})
+	h := authhttp.NewHandler(
+		&fakeIssuer{}, &fakeIntrospector{}, &fakeRevoker{}, &fakeClientAuth{},
+		logger, "",
+		&authhttp.AuthorizeConfig{
+			ClientLookup:  &fakeClientLookup{clients: map[string]*domain.Client{"client-a": parClient()}},
+			ChallengeRepo: challengeRepo,
+			LoginUIURL:    "https://login.example.com",
+			ChallengeTTL:  5 * time.Minute,
+			PARRepo:       parRepo,
+			PARTTL:        90 * time.Second,
+		},
+		application.NewDPoPValidator(memory.NewDPoPProofRepository()),
+	)
+	r := httptest.NewRequest(http.MethodGet,
+		"/oauth/authorize?request_uri=urn:ietf:params:oauth:request_uri:abc&client_id=client-a", nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.Authorize(w, r)
+
+	// Assert
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302; body = %s", w.Code, w.Body.String())
+	}
+	if challengeRepo.lastSaved == nil {
+		t.Fatal("LoginChallenge was not saved")
+	}
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	if got := challengeRepo.lastSaved.Resources; !slices.Equal(got, want) {
+		t.Errorf("challenge.Resources = %q, want %q", got, want)
+	}
+}
