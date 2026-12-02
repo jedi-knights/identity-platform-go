@@ -1,6 +1,6 @@
 # ADR-0031: Protected Resource Metadata (RFC 9728)
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-02
 
 ## Context

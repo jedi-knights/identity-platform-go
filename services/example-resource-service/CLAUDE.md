@@ -68,6 +68,29 @@ Handlers must handle the case where `contextKeyPermissions` is nil — not all t
 - Insufficient scope → `403` with `error="insufficient_scope"` (not `401` — the identity is known, just unauthorized).
 - Introspection service error → `500` with `error="server_error"`.
 
+**Every one of those headers is built by `challenge` in `challenge.go`** — not assembled inline. Before ADR-0031 the same string was hand-built at ten call sites and had drifted into four variants; centralising it is what makes the RFC 9728 `resource_metadata` parameter reliable, since a new rejection path now gets it by construction. The zero `challenge{}` emits no `resource_metadata`, which is what every existing unit test passes.
+
+Two shapes, deliberately: `bearer()` emits `realm` (RFC 6750 §3), `dpop()` emits `algs` and no realm (RFC 9449 §7.1's examples, and the shape this service already emitted). The scheme is the signal that tells a client whether to retry with a different token or with a proof — do not collapse the two.
+
+---
+
+## Protected Resource Metadata (RFC 9728, ADR-0031)
+
+`GET /.well-known/oauth-protected-resource` is served **unauthenticated** (registered on the mux ahead of the auth middleware, like `GET /health`) and cached `public, max-age=3600`. It is the symmetric half of auth-server's ADR-0012 discovery documents: a client holding only this service's URL reads its 401, follows `resource_metadata`, learns the authorization server, and then reads *that* server's metadata.
+
+**Path insertion, not suffixing.** RFC 9728 §3.1 puts the well-known segment between the host and the resource's path, so `https://api.example.com/v1` publishes at `/.well-known/oauth-protected-resource/v1` — **not** `/v1/.well-known/...`. `domain.WellKnownPath` implements it; `routes.go` registers both the exact and prefix patterns so the inserted shape resolves, and the handler answers on exactly one path and 404s everything else under the prefix. A request for another resource's path must not receive this resource's document.
+
+**The document is generated, never hand-authored** (ADR-0012's discipline, same reason): every value comes from the config that drives actual request handling, so it cannot drift from behaviour. `resource` is `RESOURCE_JWT_AUDIENCE` — the same value the auth middleware validates `aud` against, so "the token's audience" and "the resource's identifier" cannot disagree. `scopes_supported` derives from `scopeByRoute` in `routes.go`, which is also what `NewRouter` reads to wire `RequireScopeMiddleware`; a route registered without a declared scope panics at router construction. That structural guarantee replaces ADR-0031's proposed startup equality check, which would only have compared a value against itself.
+
+**Degradation**: with `RESOURCE_JWT_AUDIENCE` unset (the HS256 standalone-dev fallback) there is no identifier to publish — the well-known route is not registered and every `WWW-Authenticate` keeps its exact pre-ADR-0031 bytes. A `resource_metadata` pointing at an unregistered route would send a client to a 404. An identifier that *is* set but malformed is a startup failure, not a degraded mode.
+
+**Members deliberately not emitted** — each for a reason in ADR-0031's Fields section, two worth repeating because they look like obvious additions:
+
+- `jwks_uri` means keys the *resource* signs its own responses with. This service signs nothing. `RESOURCE_JWT_JWKS_URL` holds the **authorization server's** verification keys; emitting it would point clients at the wrong party's key set. **Do not "fix" this.**
+- `authorization_details_types_supported` would claim this service checks RFC 9396 `authorization_details`. There is no RAR-aware middleware here, so the claim would be false in the direction that matters.
+
+`dpop_bound_access_tokens_required` is emitted as `false` (no `omitempty`) because DPoP is enforced per route here, not service-wide. RFC 9728 has no per-route granularity, so a client cannot discover that `GET /resources/dpop-protected` is special — it finds out from the 401. The `acr` requirement on `GET /resources/sensitive` has **no RFC 9728 member at all**; RFC 9470 communicates it in the challenge at request time. Do not go looking for a field to put it in.
+
 ---
 
 ## Outbound Dependencies
