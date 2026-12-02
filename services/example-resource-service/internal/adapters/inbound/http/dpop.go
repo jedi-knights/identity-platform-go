@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -36,6 +37,12 @@ import (
 
 	"github.com/jedi-knights/go-platform/httputil"
 )
+
+// dpopProofSigningAlgs are the proof signing algorithms this middleware
+// accepts, and the same list the RFC 9728 document advertises as
+// dpop_signing_alg_values_supported (ADR-0031) — a client must not be told
+// this service accepts an algorithm validateDPoPProof would reject.
+var dpopProofSigningAlgs = []string{"ES256", "RS256"}
 
 // dpopProofFreshnessWindow mirrors auth-server's DPoPValidator constant —
 // see ADR-0025 for why this value is hardcoded rather than configurable.
@@ -212,7 +219,7 @@ func checkDPoPClaims(claims *dpopProofClaims, htm, htu string) error {
 func validateDPoPProof(proofJWT, htm, htu string) (string, error) {
 	var jwkHeader map[string]any
 	token, err := jwt.ParseWithClaims(proofJWT, &dpopProofClaims{}, dpopKeyfunc(&jwkHeader),
-		jwt.WithValidMethods([]string{"ES256", "RS256"}))
+		jwt.WithValidMethods(dpopProofSigningAlgs))
 	if err != nil {
 		return "", fmt.Errorf("dpop: invalid proof: %w", err)
 	}
@@ -249,7 +256,7 @@ func requestURL(r *http.Request) string {
 // ordinary bearer tokens (empty jkt) — unlike RequireScopeMiddleware /
 // RequireACRMiddleware, there is no route-level "requiredness" parameter;
 // enforcement is driven entirely by whether the token itself is bound.
-func RequireDPoPMiddleware(logger logging.Logger) func(http.Handler) http.Handler {
+func RequireDPoPMiddleware(logger logging.Logger, ch challenge) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			jkt, _ := r.Context().Value(contextKeyCNFJKT).(string)
@@ -259,17 +266,17 @@ func RequireDPoPMiddleware(logger logging.Logger) func(http.Handler) http.Handle
 			}
 			proof := r.Header.Get("DPoP")
 			if proof == "" {
-				writeDPoPChallenge(w, "missing DPoP proof for a DPoP-bound token")
+				writeDPoPChallenge(w, "missing DPoP proof for a DPoP-bound token", ch)
 				return
 			}
 			gotJKT, err := validateDPoPProof(proof, r.Method, requestURL(r))
 			if err != nil {
 				logger.Warn("dpop proof rejected", "error", err)
-				writeDPoPChallenge(w, "invalid DPoP proof")
+				writeDPoPChallenge(w, "invalid DPoP proof", ch)
 				return
 			}
 			if gotJKT != jkt {
-				writeDPoPChallenge(w, "DPoP proof key does not match the token's confirmed key")
+				writeDPoPChallenge(w, "DPoP proof key does not match the token's confirmed key", ch)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -279,8 +286,11 @@ func RequireDPoPMiddleware(logger logging.Logger) func(http.Handler) http.Handle
 
 // writeDPoPChallenge writes the RFC 9449 §7.1 challenge — scheme "DPoP",
 // not "Bearer" — for a rejected or missing proof.
-func writeDPoPChallenge(w http.ResponseWriter, description string) {
-	w.Header().Set("WWW-Authenticate",
-		`DPoP algs="ES256 RS256", error="invalid_token", error_description="`+description+`"`)
+func writeDPoPChallenge(w http.ResponseWriter, description string, ch challenge) {
+	w.Header().Set("WWW-Authenticate", ch.dpop(challengeParams{
+		algs:        strings.Join(dpopProofSigningAlgs, " "),
+		errorCode:   "invalid_token",
+		description: description,
+	}))
 	httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, description))
 }

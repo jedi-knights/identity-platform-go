@@ -25,17 +25,17 @@ import (
 // NOTE: Like JWTAuthMiddleware, this middleware cannot detect tokens revoked
 // via auth-server's /oauth/revoke until they expire. For revocation support,
 // configure RESOURCE_INTROSPECTION_URL and use IntrospectionAuthMiddleware.
-func RS256AuthMiddleware(keySource jwtutil.KeySource, audience, issuer string, logger logging.Logger) func(http.Handler) http.Handler {
+func RS256AuthMiddleware(keySource jwtutil.KeySource, audience, issuer string, logger logging.Logger, ch challenge) func(http.Handler) http.Handler {
 	if keySource == nil {
 		panic("RS256AuthMiddleware: keySource must not be nil")
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw, ok := extractBearer(w, r)
+			raw, ok := extractBearer(w, r, ch)
 			if !ok {
 				return
 			}
-			claims, ok := rs256VerifyClaims(w, r, raw, keySource, audience, issuer, logger)
+			claims, ok := rs256VerifyClaims(w, r, raw, keySource, audience, issuer, logger, ch)
 			if !ok {
 				return
 			}
@@ -56,7 +56,15 @@ func RS256AuthMiddleware(keySource jwtutil.KeySource, audience, issuer string, l
 // Extracted from RS256AuthMiddleware so the middleware constructor stays
 // under the cyclomatic complexity cap; the three guards are now visible
 // together as the verification pipeline they are.
-func rs256VerifyClaims(w http.ResponseWriter, r *http.Request, raw string, keySource jwtutil.KeySource, audience, issuer string, logger logging.Logger) (*jwtutil.Claims, bool) {
+func rs256VerifyClaims(
+	w http.ResponseWriter,
+	r *http.Request,
+	raw string,
+	keySource jwtutil.KeySource,
+	audience, issuer string,
+	logger logging.Logger,
+	ch challenge,
+) (*jwtutil.Claims, bool) {
 	claims, err := jwtutil.ParseRS256(r.Context(), raw, keySource)
 	if err != nil {
 		if errors.Is(err, jwtutil.ErrTokenExpired) {
@@ -64,17 +72,17 @@ func rs256VerifyClaims(w http.ResponseWriter, r *http.Request, raw string, keySo
 		} else {
 			logger.Warn("invalid token rejected", "error", err)
 		}
-		writeInvalidToken(w, "invalid or expired token")
+		writeInvalidToken(w, "invalid or expired token", ch)
 		return nil, false
 	}
 	if audience != "" && !audienceContains([]string(claims.Audience), audience) {
 		logger.Warn("token audience mismatch", "want", audience, "got", []string(claims.Audience))
-		writeInvalidToken(w, "token audience does not include this resource server")
+		writeInvalidToken(w, "token audience does not include this resource server", ch)
 		return nil, false
 	}
 	if issuer != "" && claims.Issuer != issuer {
 		logger.Warn("token issuer mismatch", "want", issuer, "got", claims.Issuer)
-		writeInvalidToken(w, "invalid token issuer")
+		writeInvalidToken(w, "invalid token issuer", ch)
 		return nil, false
 	}
 	return claims, true
@@ -82,7 +90,7 @@ func rs256VerifyClaims(w http.ResponseWriter, r *http.Request, raw string, keySo
 
 // writeInvalidToken sets the RFC 6750 §3 WWW-Authenticate challenge and emits
 // a 401. Shared across the three verification failure paths.
-func writeInvalidToken(w http.ResponseWriter, msg string) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service", error="invalid_token"`)
+func writeInvalidToken(w http.ResponseWriter, msg string, ch challenge) {
+	w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{errorCode: "invalid_token"}))
 	httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, msg))
 }

@@ -89,7 +89,7 @@ func TestExtractBearer_InvalidHeaders_Return401(t *testing.T) {
 			w := httptest.NewRecorder()
 
 			// Act
-			_, ok := extractBearer(w, r)
+			_, ok := extractBearer(w, r, challenge{})
 
 			// Assert
 			if ok {
@@ -112,7 +112,7 @@ func TestExtractBearer_ValidToken_ReturnsToken(t *testing.T) {
 	w := httptest.NewRecorder()
 
 	// Act
-	raw, ok := extractBearer(w, r)
+	raw, ok := extractBearer(w, r, challenge{})
 
 	// Assert
 	if !ok {
@@ -134,7 +134,7 @@ func TestIntrospectionAuthMiddleware_ActiveToken_CallsNext(t *testing.T) {
 		Scope:    "read write",
 	}
 	var called bool
-	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "", challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -153,7 +153,7 @@ func TestIntrospectionAuthMiddleware_InactiveToken_Returns401WithInvalidToken(t 
 	// Arrange
 	result := &ports.IntrospectionResult{Active: false}
 	var called bool
-	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "", challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -180,7 +180,7 @@ func TestIntrospectionAuthMiddleware_ServiceError_Returns500(t *testing.T) {
 	// Arrange
 	introspector := &fakeIntrospector{err: apperrors.New(apperrors.ErrCodeInternal, "introspection unavailable")}
 	var called bool
-	mw := IntrospectionAuthMiddleware(introspector, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(introspector, testutil.NewTestLogger(), "", challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -220,7 +220,7 @@ func TestIntrospectionAuthMiddleware_PropagatesContextValues(t *testing.T) {
 		gotScopes, _ = r.Context().Value(contextKeyScopes).([]string)
 		gotPerms, _ = r.Context().Value(contextKeyPermissions).([]string)
 	})
-	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "", challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -252,7 +252,7 @@ func TestIntrospectionAuthMiddleware_PropagatesCNFJKT(t *testing.T) {
 	captureHandler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		gotJKT, _ = r.Context().Value(contextKeyCNFJKT).(string)
 	})
-	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(&fakeIntrospector{result: result}, testutil.NewTestLogger(), "", challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -276,7 +276,7 @@ func TestJWTAuthMiddleware_ValidToken_CallsNext(t *testing.T) {
 		Scope:     "read write",
 	})
 	var called bool
-	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -299,7 +299,7 @@ func TestJWTAuthMiddleware_ExpiredToken_Returns401(t *testing.T) {
 		ExpiresAt: time.Now().Add(-time.Hour), // expired
 	})
 	var called bool
-	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -324,7 +324,7 @@ func TestJWTAuthMiddleware_WrongSigningKey_Returns401(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	})
 	var called bool
-	mw := JWTAuthMiddleware([]byte("actual-key"), "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware([]byte("actual-key"), "", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -345,7 +345,7 @@ func TestJWTAuthMiddleware_WrongSigningKey_Returns401(t *testing.T) {
 func TestJWTAuthMiddleware_MalformedToken_Returns401(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := JWTAuthMiddleware([]byte("key"), "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware([]byte("key"), "", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -363,7 +363,7 @@ func TestJWTAuthMiddleware_MalformedToken_Returns401(t *testing.T) {
 func TestJWTAuthMiddleware_MissingAuthHeader_Returns401(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := JWTAuthMiddleware([]byte("key"), "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware([]byte("key"), "", "", testutil.NewTestLogger(), challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 	w := httptest.NewRecorder()
 
@@ -401,7 +401,7 @@ func TestJWTAuthMiddleware_PropagatesContextValues(t *testing.T) {
 		gotScopes, _ = r.Context().Value(contextKeyScopes).([]string)
 		gotPerms, _ = r.Context().Value(contextKeyPermissions).([]string)
 	})
-	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware(key, "", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -427,7 +427,7 @@ func TestJWTAuthMiddleware_PropagatesContextValues(t *testing.T) {
 func TestRequireScopeMiddleware_ScopePresent_CallsNext(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireScopeMiddleware("read")
+	mw := RequireScopeMiddleware("read", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 	r = r.WithContext(context.WithValue(r.Context(), contextKeyScopes, []string{"read", "write"}))
 	w := httptest.NewRecorder()
@@ -447,7 +447,7 @@ func TestRequireScopeMiddleware_ScopePresent_CallsNext(t *testing.T) {
 func TestRequireScopeMiddleware_ScopeAbsent_Returns403(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireScopeMiddleware("admin")
+	mw := RequireScopeMiddleware("admin", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 	r = r.WithContext(context.WithValue(r.Context(), contextKeyScopes, []string{"read"}))
 	w := httptest.NewRecorder()
@@ -472,7 +472,7 @@ func TestRequireScopeMiddleware_NoContextScopes_Returns401(t *testing.T) {
 	// Arrange
 	// Missing scopes in context means auth middleware did not run — treat as 401.
 	var called bool
-	mw := RequireScopeMiddleware("read")
+	mw := RequireScopeMiddleware("read", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 	w := httptest.NewRecorder()
 
@@ -492,10 +492,10 @@ func TestRequireScopeMiddleware_EmptyRequiredScope_Panics(t *testing.T) {
 	// Arrange / Act / Assert
 	defer func() {
 		if r := recover(); r == nil {
-			t.Error("expected RequireScopeMiddleware(\"\") to panic, got nil")
+			t.Error("expected RequireScopeMiddleware(\"\", challenge{}) to panic, got nil")
 		}
 	}()
-	RequireScopeMiddleware("")
+	RequireScopeMiddleware("", challenge{})
 }
 
 func TestRequireScopeMiddleware_ScopeAbsent_IncludesScopeInWWWAuthenticate(t *testing.T) {
@@ -503,7 +503,7 @@ func TestRequireScopeMiddleware_ScopeAbsent_IncludesScopeInWWWAuthenticate(t *te
 
 	// Arrange
 	var called bool
-	mw := RequireScopeMiddleware("read")
+	mw := RequireScopeMiddleware("read", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 	r = r.WithContext(context.WithValue(r.Context(), contextKeyScopes, []string{"write"}))
 	w := httptest.NewRecorder()
@@ -523,7 +523,7 @@ func TestRequireScopeMiddleware_ScopeAbsent_IncludesScopeInWWWAuthenticate(t *te
 func TestRequireACRMiddleware_ACRMatches_CallsNext(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireACRMiddleware("pwd")
+	mw := RequireACRMiddleware("pwd", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources/sensitive", nil)
 	r = r.WithContext(context.WithValue(r.Context(), contextKeyAcr, "pwd"))
 	w := httptest.NewRecorder()
@@ -548,7 +548,7 @@ func TestRequireACRMiddleware_ACRAbsent_Returns401WithChallenge(t *testing.T) {
 
 	// Arrange
 	var called bool
-	mw := RequireACRMiddleware("pwd")
+	mw := RequireACRMiddleware("pwd", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources/sensitive", nil)
 	w := httptest.NewRecorder()
 
@@ -574,7 +574,7 @@ func TestRequireACRMiddleware_ACRAbsent_Returns401WithChallenge(t *testing.T) {
 func TestRequireACRMiddleware_ACRMismatch_Returns401WithChallenge(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireACRMiddleware("pwd")
+	mw := RequireACRMiddleware("pwd", challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources/sensitive", nil)
 	r = r.WithContext(context.WithValue(r.Context(), contextKeyAcr, "urn:example:some-other-method"))
 	w := httptest.NewRecorder()
@@ -595,10 +595,10 @@ func TestRequireACRMiddleware_EmptyRequiredACR_Panics(t *testing.T) {
 	// Arrange / Act / Assert
 	defer func() {
 		if r := recover(); r == nil {
-			t.Error("expected RequireACRMiddleware(\"\") to panic, got nil")
+			t.Error("expected RequireACRMiddleware(\"\", challenge{}) to panic, got nil")
 		}
 	}()
-	RequireACRMiddleware("")
+	RequireACRMiddleware("", challenge{})
 }
 
 func TestIntrospectionAuthMiddleware_PropagatesAcr(t *testing.T) {
@@ -608,7 +608,7 @@ func TestIntrospectionAuthMiddleware_PropagatesAcr(t *testing.T) {
 	// Arrange
 	var gotAcr string
 	introspector := &fakeIntrospector{result: &ports.IntrospectionResult{Active: true, Subject: "user-1", Acr: "pwd"}}
-	mw := IntrospectionAuthMiddleware(introspector, testutil.NewTestLogger(), "")
+	mw := IntrospectionAuthMiddleware(introspector, testutil.NewTestLogger(), "", challenge{})
 	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		gotAcr, _ = r.Context().Value(contextKeyAcr).(string)
 	})
@@ -634,7 +634,7 @@ func TestJWTAuthMiddleware_WithAudience_ValidAudience_CallsNext(t *testing.T) {
 		Audience:  []string{"my-resource-service"},
 	})
 	var called bool
-	mw := JWTAuthMiddleware(key, "my-resource-service", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware(key, "my-resource-service", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -660,7 +660,7 @@ func TestJWTAuthMiddleware_WithAudience_WrongAudience_Returns401(t *testing.T) {
 		Audience:  []string{"other-service"},
 	})
 	var called bool
-	mw := JWTAuthMiddleware(key, "my-resource-service", "", testutil.NewTestLogger())
+	mw := JWTAuthMiddleware(key, "my-resource-service", "", testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -723,7 +723,7 @@ func requestWithCNFJKT(jkt string) *http.Request {
 func TestRequireDPoPMiddleware_NoConfirmedJKT_CallsNextUnconditionally(t *testing.T) {
 	// Arrange — ordinary bearer token (empty jkt); no DPoP header sent either.
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -739,7 +739,7 @@ func TestRequireDPoPMiddleware_ConfirmedJKT_ValidMatchingProof_CallsNext(t *test
 	// Arrange
 	proof, jkt := buildDPoPProof(t, http.MethodGet, "http://example.com/resources")
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 	r := requestWithCNFJKT(jkt)
 	r.Header.Set("DPoP", proof)
@@ -756,7 +756,7 @@ func TestRequireDPoPMiddleware_ConfirmedJKT_ValidMatchingProof_CallsNext(t *test
 func TestRequireDPoPMiddleware_ConfirmedJKT_MissingProof_Returns401(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 
 	// Act
@@ -775,7 +775,7 @@ func TestRequireDPoPMiddleware_ConfirmedJKT_ProofKeyMismatch_Returns401(t *testi
 	// Arrange — proof is valid but signed by a different key than the token confirms.
 	proof, _ := buildDPoPProof(t, http.MethodGet, "http://example.com/resources")
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 	r := requestWithCNFJKT("a-completely-different-jkt")
 	r.Header.Set("DPoP", proof)
@@ -796,7 +796,7 @@ func TestRequireDPoPMiddleware_ConfirmedJKT_HTUMismatch_Returns401(t *testing.T)
 	// Arrange — proof is for a different resource path.
 	proof, jkt := buildDPoPProof(t, http.MethodGet, "http://example.com/other-path")
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 	r := requestWithCNFJKT(jkt)
 	r.Header.Set("DPoP", proof)
@@ -816,7 +816,7 @@ func TestRequireDPoPMiddleware_ConfirmedJKT_HTUMismatch_Returns401(t *testing.T)
 func TestRequireDPoPMiddleware_ConfirmedJKT_MalformedProof_Returns401(t *testing.T) {
 	// Arrange
 	var called bool
-	mw := RequireDPoPMiddleware(testutil.NewTestLogger())
+	mw := RequireDPoPMiddleware(testutil.NewTestLogger(), challenge{})
 	w := httptest.NewRecorder()
 	r := requestWithCNFJKT("some-jkt")
 	r.Header.Set("DPoP", "not-a-jwt")

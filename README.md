@@ -467,6 +467,7 @@ Every service also exposes `GET /health`. Interactive docs for the services that
 | GET | `/resources/{id}` | Get a resource (requires `read`) |
 | POST | `/resources` | Create a resource (requires `write`) |
 | GET | `/resources/sensitive`, `/resources/dpop-protected` | Step-up and DPoP demonstrations |
+| GET | `/.well-known/oauth-protected-resource` | Protected resource metadata (RFC 9728) — unauthenticated |
 
 ### entitlements-service
 
@@ -611,6 +612,8 @@ Things to know:
 | `RESOURCE_JWT_JWKS_URL`         | _unset_ | When set, validate tokens locally as RS256 via JWKS. Used when introspection is unset                                        |
 | `RESOURCE_JWT_JWKS_CACHE_TTL`   | `1h`    | How long a successful JWKS fetch is cached                                                                                   |
 | `RESOURCE_JWT_SIGNING_KEY`      | _unset_ | HS256 HMAC signing key. Required only when both `RESOURCE_INTROSPECTION_URL` and `RESOURCE_JWT_JWKS_URL` are unset            |
+| `RESOURCE_JWT_AUDIENCE`         | _unset_ | This resource server's identifier. Validated against `aud` (RFC 9068 §2.2) **and** published as `resource` in the RFC 9728 document. Unset disables both: no `aud` check, and no `/.well-known/oauth-protected-resource` route |
+| `RESOURCE_JWT_ISSUER`           | _unset_ | Expected `iss` on locally-validated tokens (RFC 8725 §3.8), and the single entry in the RFC 9728 document's `authorization_servers`. Unset omits that member entirely |
 
 ### login-ui
 

@@ -9,6 +9,32 @@
     "host": "localhost:8085",
     "basePath": "/",
     "paths": {
+        "/.well-known/oauth-protected-resource": {
+            "get": {
+                "description": "Returns this resource server's OAuth 2.0 Protected Resource Metadata",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "metadata"
+                ],
+                "summary": "RFC 9728 protected resource metadata document",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_ocrosby_identity-platform-go_services_example-resource-service_internal_domain.ProtectedResourceMetadata"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/httputil.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Returns service health status",
@@ -198,6 +224,51 @@
                 },
                 "owner_id": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_ocrosby_identity-platform-go_services_example-resource-service_internal_domain.ProtectedResourceMetadata": {
+            "type": "object",
+            "properties": {
+                "authorization_servers": {
+                    "description": "AuthorizationServers names the issuers whose tokens this resource\naccepts. Omitted entirely when no issuer is configured — that is the\nHS256 standalone-dev fallback, which has no authorization server to\nname, and an empty array would tell a client to look somewhere.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "bearer_methods_supported": {
+                    "description": "BearerMethodsSupported is RFC 6750 §2.1 only. The middleware reads\nthe Authorization header and nothing else; form-encoded (§2.2) and\nURI-query (§2.3) are not accepted, and §2.3 is discouraged by\nRFC 6750 itself.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "dpop_bound_access_tokens_required": {
+                    "description": "DPoPBoundAccessTokensRequired is emitted even when false — no\nomitempty. DPoP is enforced per route here, not service-wide, so\nfalse is the accurate service-level answer and a client needs to see\nit stated rather than inferred from an absent member.",
+                    "type": "boolean"
+                },
+                "dpop_signing_alg_values_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "resource": {
+                    "description": "Resource is REQUIRED by RFC 9728 §2 — the resource identifier this\ndocument describes. Identical to the value the auth middleware\nvalidates `aud` against, so \"the token's audience\" and \"the\nresource's identifier\" cannot disagree.",
+                    "type": "string"
+                },
+                "resource_documentation": {
+                    "type": "string"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "scopes_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

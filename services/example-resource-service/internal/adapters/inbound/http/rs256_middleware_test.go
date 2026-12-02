@@ -59,7 +59,7 @@ func TestRS256AuthMiddleware_ValidToken_CallsNext(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	})
 	called := false
-	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger(), challenge{})
 
 	// Act
 	w := httptest.NewRecorder()
@@ -85,7 +85,7 @@ func TestRS256AuthMiddleware_ExpiredToken_Returns401(t *testing.T) {
 		IssuedAt:  past,
 		ExpiresAt: past.Add(time.Hour),
 	})
-	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger(), challenge{})
 
 	// Act
 	w := httptest.NewRecorder()
@@ -115,7 +115,7 @@ func TestRS256AuthMiddleware_HS256Token_Rejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("constructing HS256 token: %v", err)
 	}
-	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger(), challenge{})
 
 	// Act
 	w := httptest.NewRecorder()
@@ -141,7 +141,7 @@ func TestRS256AuthMiddleware_WrongAudience_Returns401(t *testing.T) {
 		IssuedAt:  time.Now(),
 		ExpiresAt: time.Now().Add(time.Hour),
 	})
-	mw := RS256AuthMiddleware(source, "this-service", "", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "this-service", "", testutil.NewTestLogger(), challenge{})
 
 	// Act
 	w := httptest.NewRecorder()
@@ -167,7 +167,7 @@ func TestRS256AuthMiddleware_WrongIssuer_Returns401(t *testing.T) {
 		IssuedAt:  time.Now(),
 		ExpiresAt: time.Now().Add(time.Hour),
 	})
-	mw := RS256AuthMiddleware(source, "", "expected-issuer", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "", "expected-issuer", testutil.NewTestLogger(), challenge{})
 
 	// Act
 	w := httptest.NewRecorder()
@@ -187,7 +187,7 @@ func TestRS256AuthMiddleware_NoBearerHeader_Returns401(t *testing.T) {
 	// Arrange
 	priv := rs256TestKey(t)
 	source := staticRS256KeySource(t, "kid-rs", &priv.PublicKey)
-	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger())
+	mw := RS256AuthMiddleware(source, "", "", testutil.NewTestLogger(), challenge{})
 	r := httptest.NewRequest(http.MethodGet, "/resources", nil)
 
 	// Act
