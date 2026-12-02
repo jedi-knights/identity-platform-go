@@ -12,6 +12,7 @@ import (
 type Config struct {
 	Server              ServerConfig                     `mapstructure:"server"`
 	JWT                 JWTConfig                        `mapstructure:"jwt"`
+	Resource            ResourceConfig                   `mapstructure:"resource"`
 	Token               TokenConfig                      `mapstructure:"token"`
 	SessionToken        SessionTokenConfig               `mapstructure:"session_token"`
 	AuthorizationCode   AuthorizationCodeConfig          `mapstructure:"authorization_code"`
@@ -163,6 +164,37 @@ type JWTConfig struct {
 	// Empty disables the projection; unprojected tokens stay wire-
 	// identical to the pre-change release.
 	PlanScopeClaimNamespace string `mapstructure:"plan_scope_claim_namespace"` // AUTH_JWT_PLAN_SCOPE_CLAIM_NAMESPACE
+}
+
+// ResourceConfig carries the RFC 8707 resource-indicator allow-list
+// (ADR-0030). It is its own section rather than a JWTConfig field so the
+// operator-facing variable is exactly AUTH_RESOURCE_INDICATORS, the name
+// ADR-0030 documents — viper derives the env var from the config key, so
+// placing it under "jwt" would have produced AUTH_JWT_RESOURCE_INDICATORS.
+type ResourceConfig struct {
+	// Indicators is the set of resource identifiers this deployment will
+	// honour in a `resource` request parameter. Comma-separated on the
+	// wire, same shape as AUTH_JWT_AUDIENCE. Empty means "not configured"
+	// — see Config.AllowedResources for what that resolves to.
+	Indicators []string `mapstructure:"indicators"` // AUTH_RESOURCE_INDICATORS (comma-separated)
+}
+
+// AllowedResources resolves the effective RFC 8707 allow-list (ADR-0030).
+//
+// An explicitly configured AUTH_RESOURCE_INDICATORS wins. When it is unset,
+// the deployment-wide audience stands in, so a deployment that configures
+// nothing still accepts a `resource` naming its one known resource server
+// and rejects everything else — rather than accepting anything, which would
+// make the parameter decorative.
+//
+// A nil result means nothing is askable: no allow-list and no audience, so
+// every `resource` value is invalid_target. That is the correct answer for a
+// deployment that has not told the server about any resource server at all.
+func (c Config) AllowedResources() []string {
+	if len(c.Resource.Indicators) > 0 {
+		return c.Resource.Indicators
+	}
+	return c.JWT.Audience
 }
 
 // SigningAlg values.
@@ -339,6 +371,7 @@ func Load() (*Config, error) {
 	v.SetDefault("entitlements_service.url", "")
 	v.SetDefault("redis.url", "")
 	v.SetDefault("jwt.audience", []string{})
+	v.SetDefault("resource.indicators", []string{}) // AUTH_RESOURCE_INDICATORS (ADR-0030, RFC 8707)
 	v.SetDefault("introspection.secret", "")
 	v.SetDefault("audit.durable_dsn", "")
 	v.SetDefault("audit.skip_migration", false)
