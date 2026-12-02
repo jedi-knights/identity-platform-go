@@ -288,7 +288,7 @@ func (s *ClientCredentialsStrategy) resolveScopes(client *domain.Client, request
 
 // issueRefreshToken generates, persists, and returns a new opaque refresh token.
 // Extracted from Handle to keep Handle's cyclomatic complexity within bounds.
-func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clientID string, scopes []string, now time.Time) (string, error) {
+func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clientID string, scopes, resources []string, now time.Time) (string, error) {
 	refreshRaw, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating refresh token raw value", err)
@@ -303,6 +303,7 @@ func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clien
 		ClientID:  clientID,
 		Subject:   clientID,
 		Scopes:    scopes,
+		Resources: resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}
@@ -381,7 +382,7 @@ func (s *ClientCredentialsStrategy) Handle(ctx context.Context, req domain.Grant
 		return nil, err
 	}
 
-	refreshRaw, err := s.issueRefreshToken(ctx, req.ClientID, scopes, now)
+	refreshRaw, err := s.issueRefreshToken(ctx, req.ClientID, scopes, audience, now)
 	if err != nil {
 		return nil, err
 	}
@@ -418,6 +419,18 @@ type RefreshTokenStrategy struct {
 	// per E7-S3 AC. Nil = not wired; refresh tokens issue without the
 	// claim.
 	activeAccountFetcher ports.ActiveAccountFetcher
+	// resourceResolver narrows the RFC 8707 resources recorded on the
+	// original grant (ADR-0030). Nil = not wired; a request naming a
+	// resource is refused.
+	resourceResolver *ResourceResolver
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *RefreshTokenStrategy) WithResourceResolver(r *ResourceResolver) *RefreshTokenStrategy {
+	s.resourceResolver = r
+	return s
 }
 
 // WithActiveAccountFetcher wires the Epic 7 / E7-S3c outbound port on
@@ -553,6 +566,7 @@ func (s *RefreshTokenStrategy) rotateRefreshToken(ctx context.Context, oldRaw st
 		ClientID:  existing.ClientID,
 		Subject:   existing.Subject,
 		Scopes:    existing.Scopes,
+		Resources: existing.Resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}
@@ -588,10 +602,18 @@ func (s *RefreshTokenStrategy) Handle(ctx context.Context, req domain.GrantReque
 	// switcher change surfaces on the next refresh per the AC on #171.
 	// Non-fatal — see resolveActiveAccount docstring.
 	activeAccountID := s.resolveActiveAccount(ctx, existing.Subject)
+	// RFC 8707 §2 (ADR-0030) — a refresh may narrow to a subset of the
+	// resources the original grant authorized, never widen past them.
+	audience, err := resolveGrantResourcesWithin(s.resourceResolver, existing.Resources, req.Resources)
+	if err != nil {
+		return nil, err
+	}
+
 	token := &domain.Token{
 		ID:              id,
 		ClientID:        existing.ClientID,
 		Subject:         existing.Subject,
+		Audience:        audience,
 		Scopes:          existing.Scopes,
 		Roles:           roles,
 		Permissions:     permissions,
@@ -672,7 +694,18 @@ type AuthorizationCodeStrategy struct {
 	// contract so an entitlements-service outage never takes down
 	// token issuance.
 	userPlansFetcher ports.UserPlansFetcher
+	// resourceResolver narrows the RFC 8707 resources bound to the code
+	// (ADR-0030). Nil = not wired; a request naming a resource is refused.
+	resourceResolver *ResourceResolver
 }
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *AuthorizationCodeStrategy) WithResourceResolver(r *ResourceResolver) *AuthorizationCodeStrategy {
+	s.resourceResolver = r
+	return s
+}
+
 
 // NewAuthorizationCodeStrategy wires the strategy with every collaborator
 // the 12-step pipeline and token issuance need. permsFetcher may be nil —
@@ -760,7 +793,7 @@ func (s *AuthorizationCodeStrategy) Handle(ctx context.Context, req domain.Grant
 	if err := verifyAuthCodeMatchesRequest(code, req); err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, client, code, req.DPoPJKT)
+	return s.issueTokens(ctx, client, code, req.DPoPJKT, req.Resources)
 }
 
 // validateAuthCodeRequestFields checks the form fields that must be present
@@ -817,7 +850,7 @@ func verifyPKCES256(verifier, challenge string) bool {
 // (RBAC fetch is optional; refresh token is opaque hex). Failure to fetch
 // permissions does NOT fail the flow — tokens issue without RBAC claims, the
 // same fallback ClientCredentialsStrategy uses.
-func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *domain.Client, code *domain.AuthorizationCode, dpopJKT string) (*domain.GrantResponse, error) {
+func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *domain.Client, code *domain.AuthorizationCode, dpopJKT string, requestedResources []string) (*domain.GrantResponse, error) {
 	var roles, permissions []string
 	if s.permsFetcher != nil {
 		roles, permissions, _ = s.permsFetcher.GetSubjectPermissions(ctx, code.Subject)
@@ -828,10 +861,18 @@ func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *dom
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
 	}
 	activeAccountID := s.resolveActiveAccount(ctx, code.Subject)
+	// RFC 8707 §2 (ADR-0030) — narrow within what the code bound; a
+	// resource the deployment allows but the code never carried is
+	// rejected, so redemption cannot widen the audience.
+	audience, err := resolveGrantResourcesWithin(s.resourceResolver, code.Resources, requestedResources)
+	if err != nil {
+		return nil, err
+	}
 	token := &domain.Token{
 		ID:          tokenID,
 		ClientID:    client.ID,
 		Subject:     code.Subject,
+		Audience:    audience,
 		Scopes:      code.Scopes,
 		Roles:       roles,
 		Permissions: permissions,
@@ -1041,6 +1082,7 @@ func (s *AuthorizationCodeStrategy) issueAuthCodeRefreshToken(ctx context.Contex
 		ClientID:  clientID,
 		Subject:   code.Subject,
 		Scopes:    code.Scopes,
+		Resources: code.Resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}

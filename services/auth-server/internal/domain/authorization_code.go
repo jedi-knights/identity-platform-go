@@ -42,6 +42,14 @@ type AuthorizationCode struct {
 	// request did not include the parameter.
 	AuthorizationDetails []AuthorizationDetail
 
+	// Resources is the RFC 8707 §2 resource-indicator set captured at
+	// /oauth/authorize and carried atomically with the code (ADR-0030),
+	// the same way AuthorizationDetails is. Redemption may narrow to a
+	// subset of these but never widen past them — that is what stops a
+	// client presenting a code for one API and receiving a token good at
+	// another. Nil when the authorize request named no resource.
+	Resources []string
+
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 }

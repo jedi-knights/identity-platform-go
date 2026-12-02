@@ -178,6 +178,16 @@ type RefreshToken struct {
 	ClientID  string
 	Subject   string
 	Scopes    []string
+
+	// Resources records the RFC 8707 resource indicators the original
+	// grant was authorized for (ADR-0030). A refresh may narrow to a
+	// subset of these but never widen beyond them — RFC 8707 §2 lets a
+	// refresh request name a subset of the originally authorized
+	// resources. Rotation copies the field forward, so the restriction
+	// survives every refresh rather than decaying after the first.
+	// Nil for grants that bound no resource.
+	Resources []string
+
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 }

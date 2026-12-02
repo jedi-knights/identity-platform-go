@@ -31,6 +31,10 @@ type SAMLBearerStrategy struct {
 	validator        *SAMLBearerValidator
 	tokenEndpointURL string // expected AudienceRestriction / SubjectConfirmationData.Recipient
 	ttl              time.Duration
+	// resourceResolver resolves the RFC 8707 `resource` parameter
+	// against this deployment's allow-list (ADR-0030). Nil = not
+	// wired; a request naming a resource is refused.
+	resourceResolver *ResourceResolver
 }
 
 // NewSAMLBearerStrategy wires the strategy with its collaborators.
@@ -90,7 +94,13 @@ func (s *SAMLBearerStrategy) Handle(ctx context.Context, req domain.GrantRequest
 		return nil, err
 	}
 
-	return s.issueToken(ctx, client, validated, scopes)
+	// RFC 8707 §2 (ADR-0030) — resolve before minting.
+	audience, err := resolveGrantResources(s.resourceResolver, req.Resources)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.issueToken(ctx, client, validated, scopes, audience)
 }
 
 // resolveSAMLScopes intersects requested scopes with the client's
@@ -112,7 +122,7 @@ func resolveSAMLScopes(client *domain.Client, requested []string) ([]string, err
 	return scopes, nil
 }
 
-func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Client, validated *ValidatedSAMLAssertion, scopes []string) (*domain.GrantResponse, error) {
+func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Client, validated *ValidatedSAMLAssertion, scopes, audience []string) (*domain.GrantResponse, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -122,6 +132,7 @@ func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Clie
 		ID:       tokenID,
 		ClientID: client.ID,
 		Subject:  validated.Subject,
+		Audience: audience,
 		Scopes:   scopes,
 		// The assertion's Subject is the human resource owner the SAML IdP
 		// vouched for — mirrors AuthorizationCodeStrategy's ADR-0015
@@ -148,4 +159,12 @@ func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Clie
 		ActorType:   domain.ActorTypeUser,
 		Subject:     validated.Subject,
 	}, nil
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *SAMLBearerStrategy) WithResourceResolver(r *ResourceResolver) *SAMLBearerStrategy {
+	s.resourceResolver = r
+	return s
 }

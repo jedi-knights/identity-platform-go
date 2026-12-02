@@ -600,3 +600,117 @@ func TestAuthorizationCodeStrategy_Handle_PlansFetcherErrorIsNonFatal(t *testing
 		t.Fatalf("Handle must succeed despite plans fetcher error: %v", err)
 	}
 }
+
+// --- ADR-0030 / RFC 8707: redemption narrows within the code's resources ---
+
+// reseedCodeWithResources replaces the fixture's seeded code with one bound
+// to the given RFC 8707 resources, mirroring what /oauth/authorize persists.
+func reseedCodeWithResources(t *testing.T, f *authCodeFixtures, resources []string) {
+	t.Helper()
+	if err := f.codeRepo.Save(context.Background(), &domain.AuthorizationCode{
+		Code:                testCode,
+		ClientID:            "client-conf",
+		Subject:             "user-1",
+		RedirectURI:         testRedirect,
+		Scopes:              []string{"openid", "email"},
+		Resources:           resources,
+		CodeChallenge:       s256(testVerifier),
+		CodeChallengeMethod: "S256",
+		IssuedAt:            time.Now(),
+		ExpiresAt:           time.Now().Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("reseed Save: %v", err)
+	}
+}
+
+func TestAuthCodeStrategy_InheritsCodeResources(t *testing.T) {
+	// Arrange
+	f := newAuthCodeFixtures(t)
+	reseedCodeWithResources(t, f, []string{"https://a.example.com"})
+	f.strategy.WithResourceResolver(
+		application.NewResourceResolver([]string{"https://a.example.com"}, nil))
+
+	// Act
+	resp, err := f.strategy.Handle(context.Background(), f.req)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := f.tokenRepo.tokens[resp.AccessToken]
+	if saved == nil {
+		t.Fatal("token was not persisted")
+	}
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://a.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://a.example.com]", saved.Audience)
+	}
+}
+
+func TestAuthCodeStrategy_NarrowsToASubsetOfTheCode(t *testing.T) {
+	// Arrange
+	f := newAuthCodeFixtures(t)
+	reseedCodeWithResources(t, f, []string{"https://a.example.com", "https://b.example.com"})
+	f.strategy.WithResourceResolver(
+		application.NewResourceResolver([]string{"https://a.example.com", "https://b.example.com"}, nil))
+	req := f.req
+	req.Resources = []string{"https://b.example.com"}
+
+	// Act
+	resp, err := f.strategy.Handle(context.Background(), req)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := f.tokenRepo.tokens[resp.AccessToken]
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://b.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://b.example.com]", saved.Audience)
+	}
+}
+
+// The target is deployment-allowed but was never bound to this code, so
+// redeeming it must fail rather than widening the code's audience.
+func TestAuthCodeStrategy_CannotWidenBeyondTheCode(t *testing.T) {
+	// Arrange
+	f := newAuthCodeFixtures(t)
+	reseedCodeWithResources(t, f, []string{"https://a.example.com"})
+	f.strategy.WithResourceResolver(
+		application.NewResourceResolver([]string{"https://a.example.com", "https://b.example.com"}, nil))
+	req := f.req
+	req.Resources = []string{"https://b.example.com"}
+
+	// Act
+	_, err := f.strategy.Handle(context.Background(), req)
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+}
+
+// Without this the restriction would decay on the first refresh.
+func TestAuthCodeStrategy_RefreshTokenCarriesCodeResources(t *testing.T) {
+	// Arrange
+	f := newAuthCodeFixtures(t)
+	reseedCodeWithResources(t, f, []string{"https://a.example.com"})
+	f.strategy.WithResourceResolver(
+		application.NewResourceResolver([]string{"https://a.example.com"}, nil))
+
+	// Act
+	resp, err := f.strategy.Handle(context.Background(), f.req)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if resp.RefreshToken == "" {
+		t.Fatal("no refresh token issued")
+	}
+	rt, err := f.refreshTokenRepo.FindByRaw(context.Background(), resp.RefreshToken)
+	if err != nil {
+		t.Fatalf("refresh token not found: %v", err)
+	}
+	if len(rt.Resources) != 1 || rt.Resources[0] != "https://a.example.com" {
+		t.Errorf("rt.Resources = %q, want [https://a.example.com]", rt.Resources)
+	}
+}

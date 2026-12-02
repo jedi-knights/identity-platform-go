@@ -355,3 +355,73 @@ func TestDeviceCodeStrategy_Handle_UnknownClient(t *testing.T) {
 		t.Fatal("expected error for unknown client")
 	}
 }
+
+// --- ADR-0030 / RFC 8707 resource indicators ---
+
+func TestDeviceCodeStrategy_AllowedResource_BecomesTokenAudience(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	deviceAuthRepo := newMockDeviceAuthorizationRepo()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["cli-client"] = newDeviceCodeTestClient("cli-client")
+	approved := newTestDeviceAuthorization("device-1", "USER-1", "cli-client", domain.DeviceAuthorizationApproved)
+	approved.Subject = "user-42"
+	if err := deviceAuthRepo.Save(context.Background(), approved); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	strategy := application.NewDeviceCodeStrategy(
+		auth, deviceAuthRepo, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour,
+	).WithResourceResolver(application.NewResourceResolver([]string{"https://api.example.com"}, nil))
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:  domain.GrantTypeDeviceCode,
+		ClientID:   "cli-client",
+		DeviceCode: "device-1",
+		Resources:  []string{"https://api.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := tokenRepo.tokens[resp.AccessToken]
+	if saved == nil {
+		t.Fatal("token was not persisted")
+	}
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://api.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://api.example.com]", saved.Audience)
+	}
+}
+
+func TestDeviceCodeStrategy_UnknownResource_RejectedWithInvalidTarget(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	deviceAuthRepo := newMockDeviceAuthorizationRepo()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["cli-client"] = newDeviceCodeTestClient("cli-client")
+	approved := newTestDeviceAuthorization("device-1", "USER-1", "cli-client", domain.DeviceAuthorizationApproved)
+	approved.Subject = "user-42"
+	if err := deviceAuthRepo.Save(context.Background(), approved); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	strategy := application.NewDeviceCodeStrategy(
+		auth, deviceAuthRepo, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour,
+	).WithResourceResolver(application.NewResourceResolver([]string{"https://api.example.com"}, nil))
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:  domain.GrantTypeDeviceCode,
+		ClientID:   "cli-client",
+		DeviceCode: "device-1",
+		Resources:  []string{"https://evil.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+	if len(tokenRepo.tokens) != 0 {
+		t.Error("a token was issued despite an unrecognised resource")
+	}
+}

@@ -54,6 +54,10 @@ type DeviceCodeStrategy struct {
 	permsFetcher     ports.SubjectPermissionsFetcher
 	ttl              time.Duration
 	refreshTTL       time.Duration
+	// resourceResolver resolves the RFC 8707 `resource` parameter
+	// against this deployment's allow-list (ADR-0030). Nil = not
+	// wired; a request naming a resource is refused.
+	resourceResolver *ResourceResolver
 }
 
 // NewDeviceCodeStrategy creates a DeviceCodeStrategy. permsFetcher may be
@@ -100,7 +104,15 @@ func (s *DeviceCodeStrategy) Handle(ctx context.Context, req domain.GrantRequest
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveStatus(ctx, auth, client)
+	// RFC 8707 §2 (ADR-0030) — resolved here rather than at issuance so an
+	// unrecognised target fails before Consume burns the device code. A
+	// client that mistyped a resource can retry the same code; one that
+	// had it consumed first would have to restart the whole device flow.
+	audience, err := resolveGrantResources(s.resourceResolver, req.Resources)
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveStatus(ctx, auth, client, audience)
 }
 
 // validateClient authenticates the polling client and checks it is
@@ -133,14 +145,14 @@ func (s *DeviceCodeStrategy) findOwnedDeviceAuth(ctx context.Context, deviceCode
 // resolveStatus translates the device authorization's current status into
 // either an issued token pair (approved) or the matching *DevicePollError.
 // Extracted from Handle to keep its cyclomatic complexity within bounds.
-func (s *DeviceCodeStrategy) resolveStatus(ctx context.Context, auth *domain.DeviceAuthorization, client *domain.Client) (*domain.GrantResponse, error) {
+func (s *DeviceCodeStrategy) resolveStatus(ctx context.Context, auth *domain.DeviceAuthorization, client *domain.Client, audience []string) (*domain.GrantResponse, error) {
 	switch auth.Status {
 	case domain.DeviceAuthorizationPending:
 		return nil, &DevicePollError{Code: "authorization_pending"}
 	case domain.DeviceAuthorizationDenied:
 		return nil, &DevicePollError{Code: "access_denied"}
 	case domain.DeviceAuthorizationApproved:
-		return s.issueForApproved(ctx, auth.DeviceCode, client)
+		return s.issueForApproved(ctx, auth.DeviceCode, client, audience)
 	default:
 		return nil, &DevicePollError{Code: "expired_token"}
 	}
@@ -148,7 +160,7 @@ func (s *DeviceCodeStrategy) resolveStatus(ctx context.Context, auth *domain.Dev
 
 // issueForApproved consumes the approved record and issues the token pair.
 // Extracted from Handle to keep its cyclomatic complexity within bounds.
-func (s *DeviceCodeStrategy) issueForApproved(ctx context.Context, deviceCode string, client *domain.Client) (*domain.GrantResponse, error) {
+func (s *DeviceCodeStrategy) issueForApproved(ctx context.Context, deviceCode string, client *domain.Client, audience []string) (*domain.GrantResponse, error) {
 	consumed, err := s.deviceAuthRepo.Consume(ctx, deviceCode)
 	if err != nil {
 		// Lost the race to another poller between FindByDeviceCode and
@@ -163,7 +175,7 @@ func (s *DeviceCodeStrategy) issueForApproved(ctx context.Context, deviceCode st
 	}
 
 	now := time.Now()
-	raw, err := s.issueAccessToken(ctx, client, consumed.Subject, scopes, roles, permissions, now)
+	raw, err := s.issueAccessToken(ctx, client, consumed.Subject, scopes, roles, permissions, audience, now)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +198,7 @@ func (s *DeviceCodeStrategy) issueForApproved(ctx context.Context, deviceCode st
 // issueAccessToken generates a token ID, builds the domain.Token for
 // subject, signs it as a JWT, and persists it. No ID token is issued —
 // device flow has no OIDC redirect leg to carry a nonce.
-func (s *DeviceCodeStrategy) issueAccessToken(ctx context.Context, client *domain.Client, subject string, scopes, roles, permissions []string, now time.Time) (string, error) {
+func (s *DeviceCodeStrategy) issueAccessToken(ctx context.Context, client *domain.Client, subject string, scopes, roles, permissions, audience []string, now time.Time) (string, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -195,6 +207,7 @@ func (s *DeviceCodeStrategy) issueAccessToken(ctx context.Context, client *domai
 		ID:          tokenID,
 		ClientID:    client.ID,
 		Subject:     subject,
+		Audience:    audience,
 		Scopes:      scopes,
 		Roles:       roles,
 		Permissions: permissions,
@@ -238,4 +251,12 @@ func (s *DeviceCodeStrategy) issueRefreshToken(ctx context.Context, clientID, su
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "saving refresh token", err)
 	}
 	return refreshRaw, nil
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *DeviceCodeStrategy) WithResourceResolver(r *ResourceResolver) *DeviceCodeStrategy {
+	s.resourceResolver = r
+	return s
 }
