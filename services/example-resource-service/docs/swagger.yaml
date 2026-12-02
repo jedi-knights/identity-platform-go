@@ -9,6 +9,53 @@ definitions:
       owner_id:
         type: string
     type: object
+  github_com_ocrosby_identity-platform-go_services_example-resource-service_internal_domain.ProtectedResourceMetadata:
+    properties:
+      authorization_servers:
+        description: |-
+          AuthorizationServers names the issuers whose tokens this resource
+          accepts. Omitted entirely when no issuer is configured — that is the
+          HS256 standalone-dev fallback, which has no authorization server to
+          name, and an empty array would tell a client to look somewhere.
+        items:
+          type: string
+        type: array
+      bearer_methods_supported:
+        description: |-
+          BearerMethodsSupported is RFC 6750 §2.1 only. The middleware reads
+          the Authorization header and nothing else; form-encoded (§2.2) and
+          URI-query (§2.3) are not accepted, and §2.3 is discouraged by
+          RFC 6750 itself.
+        items:
+          type: string
+        type: array
+      dpop_bound_access_tokens_required:
+        description: |-
+          DPoPBoundAccessTokensRequired is emitted even when false — no
+          omitempty. DPoP is enforced per route here, not service-wide, so
+          false is the accurate service-level answer and a client needs to see
+          it stated rather than inferred from an absent member.
+        type: boolean
+      dpop_signing_alg_values_supported:
+        items:
+          type: string
+        type: array
+      resource:
+        description: |-
+          Resource is REQUIRED by RFC 9728 §2 — the resource identifier this
+          document describes. Identical to the value the auth middleware
+          validates `aud` against, so "the token's audience" and "the
+          resource's identifier" cannot disagree.
+        type: string
+      resource_documentation:
+        type: string
+      resource_name:
+        type: string
+      scopes_supported:
+        items:
+          type: string
+        type: array
+    type: object
   github_com_ocrosby_identity-platform-go_services_example-resource-service_internal_domain.Resource:
     properties:
       created_at:
@@ -36,6 +83,23 @@ info:
   title: Example Resource Service API
   version: "1.0"
 paths:
+  /.well-known/oauth-protected-resource:
+    get:
+      description: Returns this resource server's OAuth 2.0 Protected Resource Metadata
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_ocrosby_identity-platform-go_services_example-resource-service_internal_domain.ProtectedResourceMetadata'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/httputil.ErrorResponse'
+      summary: RFC 9728 protected resource metadata document
+      tags:
+      - metadata
   /health:
     get:
       description: Returns service health status
