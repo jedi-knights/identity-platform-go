@@ -835,3 +835,132 @@ func TestRefreshTokenStrategy_Handle_FetcherErrorIsNonFatal(t *testing.T) {
 		t.Errorf("saved.ActiveAccountID = %q, want empty on fetcher error (non-fatal)", saved.ActiveAccountID)
 	}
 }
+
+// --- ADR-0030 / RFC 8707 resource indicators ---
+
+// newResourceTestClient builds a client allowed to use client_credentials.
+func newResourceTestClient() *domain.Client {
+	return newTestClient(
+		"my-client", "my-secret",
+		[]string{"read"},
+		[]domain.GrantType{domain.GrantTypeClientCredentials},
+	)
+}
+
+func TestClientCredentialsStrategy_AllowedResource_BecomesTokenAudience(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://api.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved, ok := tokenRepo.tokens[resp.AccessToken]
+	if !ok {
+		t.Fatal("access token was not saved")
+	}
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://api.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://api.example.com]", saved.Audience)
+	}
+}
+
+func TestClientCredentialsStrategy_UnknownResource_RejectedWithInvalidTarget(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://evil.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+	if len(tokenRepo.tokens) != 0 {
+		t.Error("a token was issued despite an unrecognised resource")
+	}
+}
+
+func TestClientCredentialsStrategy_NoResourceRequested_UsesDeploymentDefault(t *testing.T) {
+	// Backwards compatibility: the pre-ADR-0030 wire shape must be unchanged.
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := tokenRepo.tokens[resp.AccessToken]
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://default.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://default.example.com]", saved.Audience)
+	}
+}
+
+// A deployment that never wired a resolver must refuse a resource request
+// rather than silently ignoring it and minting a wider token than asked for.
+func TestClientCredentialsStrategy_NoResolverWired_RejectsResourceRequest(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://api.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+}

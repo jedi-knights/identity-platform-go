@@ -216,6 +216,19 @@ type ClientCredentialsStrategy struct {
 	// JWT-bearer support not wired; such a request is then rejected
 	// rather than silently falling back to client_secret.
 	assertionAuth *ClientAssertionValidator
+	// resourceResolver resolves the RFC 8707 `resource` parameter against
+	// this deployment's allow-list (ADR-0030). Nil = resource indicators
+	// not wired; a request carrying the parameter is then rejected with
+	// invalid_target rather than silently widened.
+	resourceResolver *ResourceResolver
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the composition
+// root, matching WithActiveAccountFetcher's shape.
+func (s *ClientCredentialsStrategy) WithResourceResolver(r *ResourceResolver) *ClientCredentialsStrategy {
+	s.resourceResolver = r
+	return s
 }
 
 // NewClientCredentialsStrategy creates a ClientCredentialsStrategy.
@@ -302,7 +315,7 @@ func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clien
 // issueAccessToken generates a token ID, builds the domain.Token, signs it as a JWT,
 // and persists it. Extracted from Handle to keep Handle's cyclomatic complexity
 // within bounds.
-func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string) (string, error) {
+func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions, audience []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string) (string, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -311,6 +324,7 @@ func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client
 		ID:                   tokenID,
 		ClientID:             client.ID,
 		Subject:              client.ID,
+		Audience:             audience,
 		Scopes:               scopes,
 		Roles:                roles,
 		Permissions:          permissions,
@@ -354,8 +368,15 @@ func (s *ClientCredentialsStrategy) Handle(ctx context.Context, req domain.Grant
 		roles, permissions, _ = s.permsFetcher.GetSubjectPermissions(ctx, req.ClientID)
 	}
 
+	// RFC 8707 §2 (ADR-0030) — resolve before minting so an unrecognised
+	// target fails the grant instead of producing a token nobody asked for.
+	audience, err := resolveGrantResources(s.resourceResolver, req.Resources)
+	if err != nil {
+		return nil, err
+	}
+
 	now := time.Now()
-	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, now, req.AuthorizationDetails, req.DPoPJKT)
+	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, audience, now, req.AuthorizationDetails, req.DPoPJKT)
 	if err != nil {
 		return nil, err
 	}

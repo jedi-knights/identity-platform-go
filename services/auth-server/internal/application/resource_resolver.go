@@ -104,3 +104,38 @@ func (r *ResourceResolver) checkAllowed(values []string) error {
 	}
 	return nil
 }
+
+// resolveGrantResources resolves a grant request's `resource` parameter when
+// the strategy may not have a resolver wired.
+//
+// A nil resolver means this deployment never configured resource indicators.
+// In that state an absent parameter is fine — it is exactly the pre-ADR-0030
+// world — but a *present* one must be refused rather than ignored: silently
+// dropping it would mint a token with the deployment-wide audience while the
+// client believes it asked for something narrower, which is the confused
+// deputy the parameter exists to prevent. Fail closed (OWASP A10).
+func resolveGrantResources(r *ResourceResolver, requested []string) ([]string, error) {
+	if r == nil {
+		if len(requested) > 0 {
+			return nil, fmt.Errorf(
+				"%w: resource indicators are not enabled on this deployment",
+				domain.ErrInvalidTarget)
+		}
+		return nil, nil
+	}
+	return r.Resolve(requested)
+}
+
+// resolveGrantResourcesWithin is resolveGrantResources for a grant redeeming a
+// prior authorization. The nil-resolver rule is identical; see above.
+func resolveGrantResourcesWithin(r *ResourceResolver, granted, requested []string) ([]string, error) {
+	if r == nil {
+		if len(requested) > 0 {
+			return nil, fmt.Errorf(
+				"%w: resource indicators are not enabled on this deployment",
+				domain.ErrInvalidTarget)
+		}
+		return granted, nil
+	}
+	return r.ResolveWithin(granted, requested)
+}

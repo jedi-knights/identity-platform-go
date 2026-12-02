@@ -42,6 +42,9 @@ type TokenExchangeStrategy struct {
 	tokenGen       TokenGenerator
 	maxDepth       int
 	maxTTL         time.Duration
+	// resourceResolver validates RFC 8693 §2.1 target parameters
+	// (ADR-0030). Nil = not wired; any named target is refused.
+	resourceResolver *ResourceResolver
 }
 
 // TokenExchangeStrategyConfig captures the constructor inputs so callers
@@ -58,6 +61,13 @@ type TokenExchangeStrategyConfig struct {
 	// MaxTTL caps the lifetime of issued exchanged tokens. Zero falls
 	// back to [defaultExchangeMaxTTL].
 	MaxTTL time.Duration
+
+	// ResourceResolver validates the RFC 8693 §2.1 `audience` and
+	// `resource` target parameters against this deployment's allow-list
+	// (ADR-0030). Nil = resource indicators not wired, in which case a
+	// request naming any target is rejected rather than honoured blindly
+	// — the behaviour change ADR-0030 records.
+	ResourceResolver *ResourceResolver
 }
 
 // NewTokenExchangeStrategy wires the strategy. Every collaborator other
@@ -74,6 +84,7 @@ func NewTokenExchangeStrategy(cfg TokenExchangeStrategyConfig) *TokenExchangeStr
 		maxTTL = defaultExchangeMaxTTL
 	}
 	return &TokenExchangeStrategy{
+		resourceResolver: cfg.ResourceResolver,
 		clientAuth:     cfg.ClientAuth,
 		tokenValidator: cfg.TokenValidator,
 		tokenRepo:      cfg.TokenRepo,
@@ -145,11 +156,21 @@ func (s *TokenExchangeStrategy) Handle(ctx context.Context, req domain.GrantRequ
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generate token id", err)
 	}
+	// RFC 8693 §2.1 (ADR-0030) — `resource` and `audience` both name the
+	// target, so both go through the same allow-list check and the issued
+	// token is restricted to their union. Before ADR-0030 `audience`
+	// reached the token unvalidated; RFC 8693 §2.2.2 requires
+	// invalid_target for a target this server will not honour.
+	audience, err := resolveGrantResources(s.resourceResolver, combineTargets(req.Resources, req.Audience))
+	if err != nil {
+		return nil, err
+	}
+
 	token := &domain.Token{
 		ID:                   tokenID,
 		ClientID:             caller.ID,
 		Subject:              subjectToken.Subject,
-		Audience:             req.Audience,
+		Audience:             audience,
 		Scopes:               scopes,
 		ActorType:            actorType,
 		AgentID:              agentID,
@@ -356,4 +377,28 @@ func (s *TokenExchangeStrategy) resolveTTL(now time.Time, subjectToken *domain.T
 		return time.Second
 	}
 	return remaining
+}
+
+// combineTargets merges the RFC 8693 §2.1 `resource` and `audience`
+// parameters into one target set, preserving first-seen order and dropping
+// exact duplicates. Both parameters name the same thing, so a caller that
+// sends one of each is asking for a token good at both.
+//
+// O(n·m) with n = len(resources) and m = the result length, both bounded by
+// the token endpoint's request-body cap — a linear scan beats a map here at
+// the one-or-two values these parameters carry in practice.
+func combineTargets(resources, audience []string) []string {
+	if len(resources) == 0 {
+		return audience
+	}
+	if len(audience) == 0 {
+		return resources
+	}
+	out := make([]string, 0, len(resources)+len(audience))
+	for _, v := range append(append([]string(nil), resources...), audience...) {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }

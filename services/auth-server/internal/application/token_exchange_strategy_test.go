@@ -400,8 +400,13 @@ func TestTokenExchange_Handle_DepthCapEnforced(t *testing.T) {
 	}
 }
 
+// ADR-0030 changed this test's premise: the audience still propagates to the
+// issued token, but only after passing the deployment allow-list. Before
+// ADR-0030 the strategy accepted any audience a caller named, which RFC 8693
+// §2.2.2 forbids — so the resolver is now part of the arrangement.
 func TestTokenExchange_Handle_AudiencePropagatesToToken(t *testing.T) {
-	s, auth, val, repo := newExchangeStrategy(t)
+	s, auth, val, repo := newExchangeStrategy(t,
+		withResourceResolver([]string{"mcp-nwsl"}, nil))
 	auth.clients["client-A"] = confidentialExchangeClient()
 	val.tokens["subject-token-raw"] = validSubjectToken()
 	req := validExchangeRequest()
@@ -415,5 +420,134 @@ func TestTokenExchange_Handle_AudiencePropagatesToToken(t *testing.T) {
 	}
 	if !slices.Equal(stored.Audience, []string{"mcp-nwsl"}) {
 		t.Errorf("audience = %v", stored.Audience)
+	}
+}
+
+// --- ADR-0030 / RFC 8707 + RFC 8693 §2.1 target validation ---
+
+// withResourceResolver wires an allow-list onto the exchange strategy.
+func withResourceResolver(allowed, fallback []string) func(*application.TokenExchangeStrategyConfig) {
+	return func(c *application.TokenExchangeStrategyConfig) {
+		c.ResourceResolver = application.NewResourceResolver(allowed, fallback)
+	}
+}
+
+func TestTokenExchange_AllowedAudience_BecomesTokenAudience(t *testing.T) {
+	// Arrange
+	s, auth, val, repo := newExchangeStrategy(t,
+		withResourceResolver([]string{"https://api.example.com"}, nil))
+	auth.clients["client-A"] = confidentialExchangeClient()
+	val.tokens["subject-token-raw"] = validSubjectToken()
+	req := validExchangeRequest()
+	req.Audience = []string{"https://api.example.com"}
+
+	// Act
+	resp, err := s.Handle(context.Background(), req)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := repo.tokens[resp.AccessToken]
+	if saved == nil {
+		t.Fatal("token was not persisted")
+	}
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://api.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://api.example.com]", saved.Audience)
+	}
+}
+
+// The behaviour change ADR-0030 records: before it, any audience a caller
+// named reached the issued token unvalidated. RFC 8693 §2.2.2 requires
+// invalid_target for a target the server will not honour.
+func TestTokenExchange_UnknownAudience_RejectedWithInvalidTarget(t *testing.T) {
+	// Arrange
+	s, auth, val, repo := newExchangeStrategy(t,
+		withResourceResolver([]string{"https://api.example.com"}, nil))
+	auth.clients["client-A"] = confidentialExchangeClient()
+	val.tokens["subject-token-raw"] = validSubjectToken()
+	req := validExchangeRequest()
+	req.Audience = []string{"https://anything-i-like.example.com"}
+
+	// Act
+	_, err := s.Handle(context.Background(), req)
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+	if len(repo.tokens) != 0 {
+		t.Error("a token was issued despite an unhonourable audience")
+	}
+}
+
+// RFC 8693 §2.1 defines resource and audience as two ways to name a target,
+// so both must go through the same check.
+func TestTokenExchange_UnknownResource_RejectedWithInvalidTarget(t *testing.T) {
+	// Arrange
+	s, auth, val, _ := newExchangeStrategy(t,
+		withResourceResolver([]string{"https://api.example.com"}, nil))
+	auth.clients["client-A"] = confidentialExchangeClient()
+	val.tokens["subject-token-raw"] = validSubjectToken()
+	req := validExchangeRequest()
+	req.Resources = []string{"https://anything-i-like.example.com"}
+
+	// Act
+	_, err := s.Handle(context.Background(), req)
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+}
+
+func TestTokenExchange_ResourceAndAudienceCombine(t *testing.T) {
+	// Arrange — RFC 8693 §2.1 permits both; both name targets, so the
+	// issued token is restricted to their union.
+	s, auth, val, repo := newExchangeStrategy(t,
+		withResourceResolver([]string{"https://a.example.com", "https://b.example.com"}, nil))
+	auth.clients["client-A"] = confidentialExchangeClient()
+	val.tokens["subject-token-raw"] = validSubjectToken()
+	req := validExchangeRequest()
+	req.Resources = []string{"https://a.example.com"}
+	req.Audience = []string{"https://b.example.com"}
+
+	// Act
+	resp, err := s.Handle(context.Background(), req)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := repo.tokens[resp.AccessToken]
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	if len(saved.Audience) != len(want) {
+		t.Fatalf("saved.Audience = %q, want %q", saved.Audience, want)
+	}
+	for i := range want {
+		if saved.Audience[i] != want[i] {
+			t.Fatalf("saved.Audience = %q, want %q", saved.Audience, want)
+		}
+	}
+}
+
+func TestTokenExchange_NoTargetRequested_LeavesAudienceUnset(t *testing.T) {
+	// Backwards compatibility: an exchange that names no target behaves
+	// exactly as it did before ADR-0030.
+	// Arrange
+	s, auth, val, repo := newExchangeStrategy(t,
+		withResourceResolver([]string{"https://api.example.com"}, nil))
+	auth.clients["client-A"] = confidentialExchangeClient()
+	val.tokens["subject-token-raw"] = validSubjectToken()
+
+	// Act
+	resp, err := s.Handle(context.Background(), validExchangeRequest())
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if aud := repo.tokens[resp.AccessToken].Audience; len(aud) != 0 {
+		t.Errorf("saved.Audience = %q, want empty when no target was requested", aud)
 	}
 }
