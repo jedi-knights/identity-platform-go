@@ -163,6 +163,11 @@ type oauthErrorCode string
 // rather than a bare string, preventing silent transposition.
 const unsupportedTokenType oauthErrorCode = "unsupported_token_type"
 
+// invalidTarget is RFC 8707 §2 / RFC 8693 §2.2.2's error code for a resource
+// indicator that is malformed, unrecognised by this deployment, or outside
+// the set a prior grant already authorized (ADR-0030).
+const invalidTarget oauthErrorCode = "invalid_target"
+
 // writeOAuthError writes an RFC 6749-compliant JSON error response.
 // Sets both Cache-Control: no-store and Pragma: no-cache per RFC 6749 §5.1.
 func writeOAuthError(w http.ResponseWriter, logger logging.Logger, code oauthErrorCode, description string, httpStatus int) {
@@ -268,6 +273,16 @@ func parseGrantRequest(w http.ResponseWriter, r *http.Request, logger logging.Lo
 		return domain.GrantRequest{}, false
 	}
 
+	// RFC 8707 §2 (ADR-0030) — `resource` is an optional, repeatable
+	// parameter. Only syntax is checked here; whether this deployment
+	// honours the named resource is an application-layer decision, since
+	// the allow-list is configuration.
+	resources, resErr := domain.ParseResourceIndicators(r.Form["resource"])
+	if resErr != nil {
+		writeOAuthError(w, logger, invalidTarget, resErr.Error(), http.StatusBadRequest)
+		return domain.GrantRequest{}, false
+	}
+
 	// RFC 7522 §3 (ADR-0026) — assertion is base64url-encoded on the wire.
 	// Reject only when supplied and malformed, same pattern as
 	// authorization_details above.
@@ -298,6 +313,7 @@ func parseGrantRequest(w http.ResponseWriter, r *http.Request, logger logging.Lo
 		RequestedTokenType:   r.FormValue("requested_token_type"),
 		Audience:             parseExchangeAudience(r),
 		AuthorizationDetails: authzDetails,
+		Resources:            resources,
 		// RFC 8628 §3.4 — the device_code form parameter, populated for
 		// every request but only consumed by DeviceCodeStrategy.
 		DeviceCode: r.FormValue("device_code"),
@@ -383,6 +399,14 @@ func parseExchangeAudience(r *http.Request) []string {
 // it wrote a response. Extracted from writeTokenError to keep both
 // functions' cyclomatic complexity within bounds.
 func writeSentinelTokenError(w http.ResponseWriter, logger logging.Logger, err error) bool {
+	// RFC 8707 §2 — checked before the generic ErrInvalidGrant branch:
+	// a resolver rejection is about the requested target, not the grant,
+	// and flattening it to invalid_grant would tell the client to re-auth
+	// when the fix is to ask for a different resource.
+	if errors.Is(err, domain.ErrInvalidTarget) {
+		writeOAuthError(w, logger, invalidTarget, err.Error(), http.StatusBadRequest)
+		return true
+	}
 	if errors.Is(err, application.ErrUnsupportedGrantType) {
 		writeOAuthError(w, logger, "unsupported_grant_type", "grant type not supported", http.StatusBadRequest)
 		return true

@@ -2053,3 +2053,109 @@ func assertPARResponse(t *testing.T, resp map[string]any) {
 		t.Errorf("expires_in = %v, want 90", resp["expires_in"])
 	}
 }
+
+// --- ADR-0030 / RFC 8707 resource indicators ---
+
+func TestToken_ResourceParameter_ParsedOntoGrantRequest(t *testing.T) {
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+		"resource":      {"https://api.example.com/v1"},
+	})
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	got := issuer.lastReq.Resources
+	if len(got) != 1 || got[0] != "https://api.example.com/v1" {
+		t.Errorf("Resources = %q, want [https://api.example.com/v1]", got)
+	}
+}
+
+func TestToken_RepeatedResourceParameter_ParsedAsMultipleResources(t *testing.T) {
+	// RFC 8707 §2 permits the parameter more than once.
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+		"resource":      {"https://a.example.com", "https://b.example.com"},
+	})
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	got := issuer.lastReq.Resources
+	if len(got) != len(want) {
+		t.Fatalf("Resources = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Resources = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestToken_MalformedResource_Returns400WithInvalidTarget(t *testing.T) {
+	// RFC 8707 §2: a resource with a fragment is malformed, and the error
+	// code is RFC 8693 §2.2.2's invalid_target.
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+		"resource":      {"https://api.example.com/v1#frag"},
+	})
+
+	// Assert
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body: %s", w.Code, w.Body.String())
+	}
+	body := decodeOAuthError(t, w)
+	if body["error"] != "invalid_target" {
+		t.Errorf(`error = %q, want "invalid_target"`, body["error"])
+	}
+	if issuer.lastReq.GrantType != "" {
+		t.Error("IssueToken was invoked despite a malformed resource parameter")
+	}
+}
+
+func TestToken_OmittedResource_LeavesResourcesNil(t *testing.T) {
+	// Backwards compatibility — RFC 8707 §2 makes the parameter optional,
+	// and every pre-ADR-0030 client omits it.
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+	})
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	if issuer.lastReq.Resources != nil {
+		t.Errorf("Resources = %q, want nil when the parameter is omitted", issuer.lastReq.Resources)
+	}
+}

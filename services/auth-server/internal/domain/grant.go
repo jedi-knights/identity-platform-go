@@ -103,6 +103,15 @@ type GrantRequest struct {
 	// domain.Token unchanged, the same way AuthorizationDetails does.
 	DPoPJKT string
 
+	// Resources is the RFC 8707 §2 `resource` parameter (ADR-0030),
+	// syntax-validated by the HTTP layer via ParseResourceIndicators and
+	// carried unchanged into every strategy. Nil when the parameter was
+	// absent, which resolves to the deployment-wide default audience.
+	// Grant-agnostic, like AuthorizationDetails and DPoPJKT: the HTTP
+	// layer populates it for every request and each strategy decides how
+	// to resolve it against the allow-list and any prior grant.
+	Resources []string
+
 	// SAMLAssertion is the RFC 7522 §3 raw assertion XML, populated by the
 	// HTTP layer only when GrantType == GrantTypeSAML2Bearer (base64url-decoded
 	// from the `assertion` form parameter); ignored by every other strategy.
