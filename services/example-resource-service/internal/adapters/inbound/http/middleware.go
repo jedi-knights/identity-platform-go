@@ -47,10 +47,10 @@ const (
 //
 // When expectedAudience is non-empty, the aud claim from the introspection result must contain
 // that value (RFC 9068 §2.2 audience binding at the resource server).
-func IntrospectionAuthMiddleware(introspector ports.TokenIntrospector, logger logging.Logger, expectedAudience string) func(http.Handler) http.Handler {
+func IntrospectionAuthMiddleware(introspector ports.TokenIntrospector, logger logging.Logger, expectedAudience string, ch challenge) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw, ok := extractBearer(w, r)
+			raw, ok := extractBearer(w, r, ch)
 			if !ok {
 				return
 			}
@@ -58,19 +58,19 @@ func IntrospectionAuthMiddleware(introspector ports.TokenIntrospector, logger lo
 			result, err := introspector.Introspect(r.Context(), raw)
 			if err != nil {
 				logger.Error("introspection service error", "error", err)
-				w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service", error="server_error"`)
+				w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{errorCode: "server_error"}))
 				httputil.WriteError(w, apperrors.New(apperrors.ErrCodeInternal, "token validation unavailable"))
 				return
 			}
 			if !result.Active {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service", error="invalid_token"`)
+				w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{errorCode: "invalid_token"}))
 				httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "invalid or revoked token"))
 				return
 			}
 
 			// RFC 9068 §2.2: verify the token was issued for this resource server.
 			if expectedAudience != "" && !audienceContains(result.Audience, expectedAudience) {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service", error="invalid_token"`)
+				w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{errorCode: "invalid_token"}))
 				httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "token audience does not include this resource server"))
 				return
 			}
@@ -105,10 +105,10 @@ func IntrospectionAuthMiddleware(introspector ports.TokenIntrospector, logger lo
 // auth-server's /oauth/revoke remain valid here until they expire. For
 // revocation to work, configure RESOURCE_INTROSPECTION_URL to point at
 // token-introspection-service and use IntrospectionAuthMiddleware instead.
-func JWTAuthMiddleware(signingKey []byte, audience, issuer string, logger logging.Logger) func(http.Handler) http.Handler {
+func JWTAuthMiddleware(signingKey []byte, audience, issuer string, logger logging.Logger, ch challenge) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			raw, ok := extractBearer(w, r)
+			raw, ok := extractBearer(w, r, ch)
 			if !ok {
 				return
 			}
@@ -120,7 +120,7 @@ func JWTAuthMiddleware(signingKey []byte, audience, issuer string, logger loggin
 				} else {
 					logger.Warn("invalid token rejected", "error", err)
 				}
-				w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service", error="invalid_token"`)
+				w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{errorCode: "invalid_token"}))
 				httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "invalid token"))
 				return
 			}
@@ -141,7 +141,7 @@ func JWTAuthMiddleware(signingKey []byte, audience, issuer string, logger loggin
 // did not run or the token was missing, which is an authentication failure, not an authorization one.
 // Panics if requiredScope is empty — an empty scope matches nothing a real token carries and
 // indicates a wiring mistake, not a runtime condition.
-func RequireScopeMiddleware(requiredScope string) func(http.Handler) http.Handler {
+func RequireScopeMiddleware(requiredScope string, ch challenge) func(http.Handler) http.Handler {
 	if requiredScope == "" {
 		panic("RequireScopeMiddleware: requiredScope must not be empty")
 	}
@@ -152,7 +152,7 @@ func RequireScopeMiddleware(requiredScope string) func(http.Handler) http.Handle
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			scopes, ok := r.Context().Value(contextKeyScopes).([]string)
 			if !ok {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service"`)
+				w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{}))
 				httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "missing authentication context"))
 				return
 			}
@@ -170,7 +170,7 @@ func RequireScopeMiddleware(requiredScope string) func(http.Handler) http.Handle
 			// with error="insufficient_scope" and the required scope so clients can
 			// request broader authorization.
 			w.Header().Set("WWW-Authenticate",
-				`Bearer realm="example-resource-service", error="insufficient_scope", scope="`+requiredScope+`"`)
+				ch.bearer(challengeParams{errorCode: "insufficient_scope", scope: requiredScope}))
 			httputil.WriteError(w, apperrors.New(apperrors.ErrCodeForbidden, "insufficient scope"))
 		})
 	}
@@ -186,7 +186,7 @@ func RequireScopeMiddleware(requiredScope string) func(http.Handler) http.Handle
 // way scope's authorization concept distinguishes 401 from 403.
 // Panics if requiredACR is empty — an empty ACR matches nothing a real token
 // carries and indicates a wiring mistake, not a runtime condition.
-func RequireACRMiddleware(requiredACR string) func(http.Handler) http.Handler {
+func RequireACRMiddleware(requiredACR string, ch challenge) func(http.Handler) http.Handler {
 	if requiredACR == "" {
 		panic("RequireACRMiddleware: requiredACR must not be empty")
 	}
@@ -203,9 +203,11 @@ func RequireACRMiddleware(requiredACR string) func(http.Handler) http.Handler {
 
 			// RFC 9470 §3: challenge names the acr_values that would satisfy it,
 			// so the client can re-initiate authorization at the AS with those values.
-			w.Header().Set("WWW-Authenticate",
-				`Bearer realm="example-resource-service", error="insufficient_user_authentication", `+
-					`error_description="stronger authentication is required for this action", acr_values="`+requiredACR+`"`)
+			w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{
+				errorCode:   "insufficient_user_authentication",
+				description: "stronger authentication is required for this action",
+				acrValues:   requiredACR,
+			}))
 			httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "insufficient user authentication"))
 		})
 	}
@@ -248,21 +250,21 @@ func parseJWT(raw string, signingKey []byte, audience, issuer string) (*jwtutil.
 // Extra whitespace between "Bearer" and the token value is normalized by
 // TrimSpace, so "Bearer   tok" is treated the same as "Bearer tok". A header
 // that is all whitespace after the prefix (e.g. "Bearer   ") is rejected.
-func extractBearer(w http.ResponseWriter, r *http.Request) (string, bool) {
+func extractBearer(w http.ResponseWriter, r *http.Request, ch challenge) (string, bool) {
 	authHeader := r.Header.Get("Authorization")
 	// First check: missing header or wrong scheme (e.g. "Token xyz").
 	// The scheme match is intentionally case-sensitive ("Bearer", not "bearer").
 	// RFC 7235 permits case-insensitive schemes, but strict uppercase-B matching
 	// is simpler and all major OAuth2 clients send the canonical form.
 	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service"`)
+		w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{}))
 		httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "missing or invalid authorization header"))
 		return "", false
 	}
 	// Second check: "Bearer " with only whitespace after it (e.g. "Bearer   ").
 	raw := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 	if raw == "" {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="example-resource-service"`)
+		w.Header().Set("WWW-Authenticate", ch.bearer(challengeParams{}))
 		httputil.WriteError(w, apperrors.New(apperrors.ErrCodeUnauthorized, "missing or invalid authorization header"))
 		return "", false
 	}

@@ -27,6 +27,12 @@ import (
 func NewRouter(h *Handler, logger logging.Logger, signingKey []byte, keySource jwtutil.KeySource, audience, issuer string, introspector ports.TokenIntrospector) http.Handler {
 	mux := http.NewServeMux()
 
+	// Every rejection path's WWW-Authenticate is built from this. The zero
+	// value emits no RFC 9728 resource_metadata, so this commit changes no
+	// header on the wire; the provider is wired in the commit that adds the
+	// metadata document.
+	ch := challenge{}
+
 	mux.HandleFunc("GET /health", h.Health)
 	mux.Handle("GET /swagger/", httpSwagger.Handler(
 		httpSwagger.URL("/swagger/doc.json"),
@@ -38,21 +44,21 @@ func NewRouter(h *Handler, logger logging.Logger, signingKey []byte, keySource j
 	var authMiddleware func(http.Handler) http.Handler
 	switch {
 	case introspector != nil:
-		authMiddleware = IntrospectionAuthMiddleware(introspector, logger, audience)
+		authMiddleware = IntrospectionAuthMiddleware(introspector, logger, audience, ch)
 	case keySource != nil:
-		authMiddleware = RS256AuthMiddleware(keySource, audience, issuer, logger)
+		authMiddleware = RS256AuthMiddleware(keySource, audience, issuer, logger, ch)
 	default:
-		authMiddleware = JWTAuthMiddleware(signingKey, audience, issuer, logger)
+		authMiddleware = JWTAuthMiddleware(signingKey, audience, issuer, logger, ch)
 	}
 
 	mux.Handle("GET /resources", authMiddleware(
-		RequireScopeMiddleware("read")(http.HandlerFunc(h.ListResources)),
+		RequireScopeMiddleware("read", ch)(http.HandlerFunc(h.ListResources)),
 	))
 	mux.Handle("GET /resources/{id}", authMiddleware(
-		RequireScopeMiddleware("read")(http.HandlerFunc(h.GetResource)),
+		RequireScopeMiddleware("read", ch)(http.HandlerFunc(h.GetResource)),
 	))
 	mux.Handle("POST /resources", authMiddleware(
-		RequireScopeMiddleware("write")(http.HandlerFunc(h.CreateResource)),
+		RequireScopeMiddleware("write", ch)(http.HandlerFunc(h.CreateResource)),
 	))
 
 	// GET /resources/sensitive demonstrates RFC 9470 step-up authentication
@@ -62,7 +68,7 @@ func NewRouter(h *Handler, logger logging.Logger, signingKey []byte, keySource j
 	// doc comment for why this can't be demonstrated end-to-end against the
 	// real token-introspection-service topology today.
 	mux.Handle("GET /resources/sensitive", authMiddleware(
-		RequireScopeMiddleware("read")(RequireACRMiddleware("pwd")(http.HandlerFunc(h.ListResources))),
+		RequireScopeMiddleware("read", ch)(RequireACRMiddleware("pwd", ch)(http.HandlerFunc(h.ListResources))),
 	))
 
 	// GET /resources/dpop-protected demonstrates RFC 9449 DPoP proof-of-
@@ -73,7 +79,7 @@ func NewRouter(h *Handler, logger logging.Logger, signingKey []byte, keySource j
 	// this can't be demonstrated end-to-end against the real
 	// token-introspection-service topology today.
 	mux.Handle("GET /resources/dpop-protected", authMiddleware(
-		RequireScopeMiddleware("read")(RequireDPoPMiddleware(logger)(http.HandlerFunc(h.ListResources))),
+		RequireScopeMiddleware("read", ch)(RequireDPoPMiddleware(logger, ch)(http.HandlerFunc(h.ListResources))),
 	))
 
 	// Stack orders RequestID → TraceID → Recovery → Logging; the ID layers
