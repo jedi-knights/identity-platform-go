@@ -73,15 +73,9 @@ func (s *SAMLBearerStrategy) Handle(ctx context.Context, req domain.GrantRequest
 		return nil, fmt.Errorf("%w: assertion is required", ErrInvalidRequest)
 	}
 
-	client, err := s.clientAuth.Authenticate(ctx, req.ClientID, req.ClientSecret)
+	client, err := s.authenticateAssertingClient(ctx, req)
 	if err != nil {
 		return nil, err
-	}
-	if !client.HasGrantType(domain.GrantTypeSAML2Bearer) {
-		return nil, fmt.Errorf("%w: grant type not allowed for client", ErrUnauthorizedClient)
-	}
-	if client.TrustedIssuerCert == "" {
-		return nil, fmt.Errorf("%w: client has no trusted issuer certificate registered", ErrInvalidGrant)
 	}
 
 	validated, err := s.validator.Validate([]byte(req.SAMLAssertion), client.TrustedIssuerCert, s.tokenEndpointURL)
@@ -101,6 +95,31 @@ func (s *SAMLBearerStrategy) Handle(ctx context.Context, req domain.GrantRequest
 	}
 
 	return s.issueToken(ctx, client, validated, scopes, audience)
+}
+
+// authenticateAssertingClient authenticates the client presenting the SAML
+// assertion and confirms it is registered for this grant with a trusted
+// issuer certificate.
+//
+// RFC 7522 §2.1 scope: the assertion is the *authorization grant*, so the
+// client still authenticates by its own credentials — it is never trusted
+// solely because it produced a well-formed assertion. Without a registered
+// TrustedIssuerCert there is nothing to verify the signature against, which
+// is invalid_grant rather than a server error.
+func (s *SAMLBearerStrategy) authenticateAssertingClient(
+	ctx context.Context, req domain.GrantRequest,
+) (*domain.Client, error) {
+	client, err := s.clientAuth.Authenticate(ctx, req.ClientID, req.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+	if !client.HasGrantType(domain.GrantTypeSAML2Bearer) {
+		return nil, fmt.Errorf("%w: grant type not allowed for client", ErrUnauthorizedClient)
+	}
+	if client.TrustedIssuerCert == "" {
+		return nil, fmt.Errorf("%w: client has no trusted issuer certificate registered", ErrInvalidGrant)
+	}
+	return client, nil
 }
 
 // resolveSAMLScopes intersects requested scopes with the client's

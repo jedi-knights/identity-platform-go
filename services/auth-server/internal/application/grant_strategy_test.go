@@ -1098,4 +1098,3 @@ func TestRefreshTokenStrategy_RotatedTokenCarriesGrantResources(t *testing.T) {
 		t.Errorf("rotated.Resources = %q, want [https://a.example.com]", rotated.Resources)
 	}
 }
-

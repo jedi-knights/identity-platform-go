@@ -85,12 +85,12 @@ func NewTokenExchangeStrategy(cfg TokenExchangeStrategyConfig) *TokenExchangeStr
 	}
 	return &TokenExchangeStrategy{
 		resourceResolver: cfg.ResourceResolver,
-		clientAuth:     cfg.ClientAuth,
-		tokenValidator: cfg.TokenValidator,
-		tokenRepo:      cfg.TokenRepo,
-		tokenGen:       cfg.TokenGen,
-		maxDepth:       maxDepth,
-		maxTTL:         maxTTL,
+		clientAuth:       cfg.ClientAuth,
+		tokenValidator:   cfg.TokenValidator,
+		tokenRepo:        cfg.TokenRepo,
+		tokenGen:         cfg.TokenGen,
+		maxDepth:         maxDepth,
+		maxTTL:           maxTTL,
 	}
 }
 
