@@ -1011,6 +1011,7 @@ Key design decisions are documented in [`docs/adr/`](docs/adr/):
 | [ADR-0028](docs/adr/0028-entitlements-model.md) | Entitlements model — account, check location, bundles, catalog, meter |
 | [ADR-0029](docs/adr/0029-reliable-horizontal-scalability-no-spofs.md) | Reliable Horizontal Scalability without Single Points of Failure |
 | [ADR-0030](docs/adr/0030-resource-indicators-rfc-8707.md) | Resource Indicators (RFC 8707) |
+| [ADR-0031](docs/adr/0031-protected-resource-metadata-rfc-9728.md) | Protected Resource Metadata (RFC 9728) |
 
 ---
 
