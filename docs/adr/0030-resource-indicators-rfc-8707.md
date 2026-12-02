@@ -1,6 +1,6 @@
 # ADR-0030: Resource Indicators (RFC 8707)
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-12-02
 
 ## Context

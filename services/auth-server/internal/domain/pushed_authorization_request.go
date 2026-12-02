@@ -39,6 +39,14 @@ type PushedAuthorizationRequest struct {
 	MaxAge               string
 	AuthorizationDetails string
 
+	// Resource holds the RFC 8707 `resource` parameter values (ADR-0030)
+	// space-joined into one string. The field is a string rather than a
+	// slice to preserve this struct's stated property of mirroring the
+	// raw form values; space is not legal in a URI without
+	// percent-encoding, so joining on it is lossless for any value that
+	// passed ParseResourceIndicators when it was pushed.
+	Resource string
+
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }

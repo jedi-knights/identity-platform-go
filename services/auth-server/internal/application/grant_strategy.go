@@ -216,6 +216,19 @@ type ClientCredentialsStrategy struct {
 	// JWT-bearer support not wired; such a request is then rejected
 	// rather than silently falling back to client_secret.
 	assertionAuth *ClientAssertionValidator
+	// resourceResolver resolves the RFC 8707 `resource` parameter against
+	// this deployment's allow-list (ADR-0030). Nil = resource indicators
+	// not wired; a request carrying the parameter is then rejected with
+	// invalid_target rather than silently widened.
+	resourceResolver *ResourceResolver
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the composition
+// root, matching WithActiveAccountFetcher's shape.
+func (s *ClientCredentialsStrategy) WithResourceResolver(r *ResourceResolver) *ClientCredentialsStrategy {
+	s.resourceResolver = r
+	return s
 }
 
 // NewClientCredentialsStrategy creates a ClientCredentialsStrategy.
@@ -275,7 +288,7 @@ func (s *ClientCredentialsStrategy) resolveScopes(client *domain.Client, request
 
 // issueRefreshToken generates, persists, and returns a new opaque refresh token.
 // Extracted from Handle to keep Handle's cyclomatic complexity within bounds.
-func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clientID string, scopes []string, now time.Time) (string, error) {
+func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clientID string, scopes, resources []string, now time.Time) (string, error) {
 	refreshRaw, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating refresh token raw value", err)
@@ -290,6 +303,7 @@ func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clien
 		ClientID:  clientID,
 		Subject:   clientID,
 		Scopes:    scopes,
+		Resources: resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}
@@ -302,7 +316,7 @@ func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clien
 // issueAccessToken generates a token ID, builds the domain.Token, signs it as a JWT,
 // and persists it. Extracted from Handle to keep Handle's cyclomatic complexity
 // within bounds.
-func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string) (string, error) {
+func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions, audience []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string) (string, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -311,6 +325,7 @@ func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client
 		ID:                   tokenID,
 		ClientID:             client.ID,
 		Subject:              client.ID,
+		Audience:             audience,
 		Scopes:               scopes,
 		Roles:                roles,
 		Permissions:          permissions,
@@ -354,13 +369,20 @@ func (s *ClientCredentialsStrategy) Handle(ctx context.Context, req domain.Grant
 		roles, permissions, _ = s.permsFetcher.GetSubjectPermissions(ctx, req.ClientID)
 	}
 
-	now := time.Now()
-	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, now, req.AuthorizationDetails, req.DPoPJKT)
+	// RFC 8707 §2 (ADR-0030) — resolve before minting so an unrecognised
+	// target fails the grant instead of producing a token nobody asked for.
+	audience, err := resolveGrantResources(s.resourceResolver, req.Resources)
 	if err != nil {
 		return nil, err
 	}
 
-	refreshRaw, err := s.issueRefreshToken(ctx, req.ClientID, scopes, now)
+	now := time.Now()
+	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, audience, now, req.AuthorizationDetails, req.DPoPJKT)
+	if err != nil {
+		return nil, err
+	}
+
+	refreshRaw, err := s.issueRefreshToken(ctx, req.ClientID, scopes, audience, now)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +419,18 @@ type RefreshTokenStrategy struct {
 	// per E7-S3 AC. Nil = not wired; refresh tokens issue without the
 	// claim.
 	activeAccountFetcher ports.ActiveAccountFetcher
+	// resourceResolver narrows the RFC 8707 resources recorded on the
+	// original grant (ADR-0030). Nil = not wired; a request naming a
+	// resource is refused.
+	resourceResolver *ResourceResolver
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *RefreshTokenStrategy) WithResourceResolver(r *ResourceResolver) *RefreshTokenStrategy {
+	s.resourceResolver = r
+	return s
 }
 
 // WithActiveAccountFetcher wires the Epic 7 / E7-S3c outbound port on
@@ -532,6 +566,7 @@ func (s *RefreshTokenStrategy) rotateRefreshToken(ctx context.Context, oldRaw st
 		ClientID:  existing.ClientID,
 		Subject:   existing.Subject,
 		Scopes:    existing.Scopes,
+		Resources: existing.Resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}
@@ -558,37 +593,10 @@ func (s *RefreshTokenStrategy) Handle(ctx context.Context, req domain.GrantReque
 	}
 
 	now := time.Now()
-	id, err := generateID()
-	if err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
-	}
 	actorType, agentID := refreshActorClassification(existing, client)
-	// Epic 7 / E7-S3c: re-resolve active_account on every refresh so a
-	// switcher change surfaces on the next refresh per the AC on #171.
-	// Non-fatal — see resolveActiveAccount docstring.
-	activeAccountID := s.resolveActiveAccount(ctx, existing.Subject)
-	token := &domain.Token{
-		ID:              id,
-		ClientID:        existing.ClientID,
-		Subject:         existing.Subject,
-		Scopes:          existing.Scopes,
-		Roles:           roles,
-		Permissions:     permissions,
-		ActorType:       actorType,
-		AgentID:         agentID,
-		ActiveAccountID: activeAccountID,
-		JKT:             req.DPoPJKT,
-		ExpiresAt:       now.Add(s.ttl),
-		IssuedAt:        now,
-		TokenType:       dpopTokenType(req.DPoPJKT),
-	}
-	raw, err := s.tokenGen.Generate(ctx, token)
+	raw, err := s.mintAccessToken(ctx, req, existing, roles, permissions, actorType, agentID, now)
 	if err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating access token", err)
-	}
-	token.Raw = raw
-	if err := s.tokenRepo.Save(ctx, token); err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "saving access token", err)
+		return nil, err
 	}
 
 	newRefreshRaw, err := s.rotateRefreshToken(ctx, req.RefreshToken, existing, now)
@@ -606,6 +614,63 @@ func (s *RefreshTokenStrategy) Handle(ctx context.Context, req domain.GrantReque
 		AgentID:      agentID,
 		Subject:      existing.Subject,
 	}, nil
+}
+
+// mintAccessToken builds, signs and persists the access token for a refresh,
+// returning its raw signed form.
+//
+// It is split out of Handle so each function stays within the project's
+// cyclomatic-complexity budget; the ordering is load-bearing — the RFC 8707
+// resource check runs before the token is generated, so a request naming a
+// resource outside the original grant costs no signature and writes nothing.
+func (s *RefreshTokenStrategy) mintAccessToken(
+	ctx context.Context,
+	req domain.GrantRequest,
+	existing *domain.RefreshToken,
+	roles, permissions []string,
+	actorType domain.ActorType,
+	agentID string,
+	now time.Time,
+) (string, error) {
+	id, err := generateID()
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
+	}
+	// RFC 8707 §2 (ADR-0030) — a refresh may narrow to a subset of the
+	// resources the original grant authorized, never widen past them.
+	audience, err := resolveGrantResourcesWithin(s.resourceResolver, existing.Resources, req.Resources)
+	if err != nil {
+		return "", err
+	}
+
+	token := &domain.Token{
+		ID:          id,
+		ClientID:    existing.ClientID,
+		Subject:     existing.Subject,
+		Audience:    audience,
+		Scopes:      existing.Scopes,
+		Roles:       roles,
+		Permissions: permissions,
+		ActorType:   actorType,
+		AgentID:     agentID,
+		// Epic 7 / E7-S3c: re-resolve active_account on every refresh so a
+		// switcher change surfaces on the next refresh per the AC on #171.
+		// Non-fatal — see resolveActiveAccount docstring.
+		ActiveAccountID: s.resolveActiveAccount(ctx, existing.Subject),
+		JKT:             req.DPoPJKT,
+		ExpiresAt:       now.Add(s.ttl),
+		IssuedAt:        now,
+		TokenType:       dpopTokenType(req.DPoPJKT),
+	}
+	raw, err := s.tokenGen.Generate(ctx, token)
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating access token", err)
+	}
+	token.Raw = raw
+	if err := s.tokenRepo.Save(ctx, token); err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "saving access token", err)
+	}
+	return raw, nil
 }
 
 // AuthorizationCodeStrategy implements the OAuth 2.1 authorization_code grant
@@ -651,6 +716,17 @@ type AuthorizationCodeStrategy struct {
 	// contract so an entitlements-service outage never takes down
 	// token issuance.
 	userPlansFetcher ports.UserPlansFetcher
+	// resourceResolver narrows the RFC 8707 resources bound to the code
+	// (ADR-0030). Nil = not wired; a request naming a resource is refused.
+	resourceResolver *ResourceResolver
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *AuthorizationCodeStrategy) WithResourceResolver(r *ResourceResolver) *AuthorizationCodeStrategy {
+	s.resourceResolver = r
+	return s
 }
 
 // NewAuthorizationCodeStrategy wires the strategy with every collaborator
@@ -739,7 +815,7 @@ func (s *AuthorizationCodeStrategy) Handle(ctx context.Context, req domain.Grant
 	if err := verifyAuthCodeMatchesRequest(code, req); err != nil {
 		return nil, err
 	}
-	return s.issueTokens(ctx, client, code, req.DPoPJKT)
+	return s.issueTokens(ctx, client, code, req.DPoPJKT, req.Resources)
 }
 
 // validateAuthCodeRequestFields checks the form fields that must be present
@@ -796,21 +872,71 @@ func verifyPKCES256(verifier, challenge string) bool {
 // (RBAC fetch is optional; refresh token is opaque hex). Failure to fetch
 // permissions does NOT fail the flow — tokens issue without RBAC claims, the
 // same fallback ClientCredentialsStrategy uses.
-func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *domain.Client, code *domain.AuthorizationCode, dpopJKT string) (*domain.GrantResponse, error) {
+func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *domain.Client, code *domain.AuthorizationCode, dpopJKT string, requestedResources []string) (*domain.GrantResponse, error) {
 	var roles, permissions []string
 	if s.permsFetcher != nil {
 		roles, permissions, _ = s.permsFetcher.GetSubjectPermissions(ctx, code.Subject)
 	}
 	now := time.Now()
+	activeAccountID := s.resolveActiveAccount(ctx, code.Subject)
+	raw, err := s.mintAccessToken(ctx, client, code, dpopJKT, requestedResources,
+		roles, permissions, activeAccountID, now)
+	if err != nil {
+		return nil, err
+	}
+	refreshRaw, err := s.issueAuthCodeRefreshToken(ctx, client.ID, code, now)
+	if err != nil {
+		return nil, err
+	}
+	idToken, err := s.maybeIssueIDToken(ctx, client.ID, code, raw, now, activeAccountID)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.GrantResponse{
+		AccessToken:  raw,
+		IDToken:      idToken,
+		TokenType:    string(dpopTokenType(dpopJKT)),
+		ExpiresIn:    int(s.ttl.Seconds()),
+		RefreshToken: refreshRaw,
+		Scope:        strings.Join(code.Scopes, " "),
+		ActorType:    domain.ActorTypeUser,
+		Subject:      code.Subject,
+	}, nil
+}
+
+// mintAccessToken builds, signs and persists the authorization_code grant's
+// access token, returning its raw signed form.
+//
+// Split out of issueTokens to keep each function inside the project's
+// cyclomatic-complexity budget. The RFC 8707 resource check runs before the
+// token is generated, so a request naming a resource the code never carried
+// costs no signature and writes nothing.
+func (s *AuthorizationCodeStrategy) mintAccessToken(
+	ctx context.Context,
+	client *domain.Client,
+	code *domain.AuthorizationCode,
+	dpopJKT string,
+	requestedResources []string,
+	roles, permissions []string,
+	activeAccountID string,
+	now time.Time,
+) (string, error) {
 	tokenID, err := generateID()
 	if err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
 	}
-	activeAccountID := s.resolveActiveAccount(ctx, code.Subject)
+	// RFC 8707 §2 (ADR-0030) — narrow within what the code bound; a
+	// resource the deployment allows but the code never carried is
+	// rejected, so redemption cannot widen the audience.
+	audience, err := resolveGrantResourcesWithin(s.resourceResolver, code.Resources, requestedResources)
+	if err != nil {
+		return "", err
+	}
 	token := &domain.Token{
 		ID:          tokenID,
 		ClientID:    client.ID,
 		Subject:     code.Subject,
+		Audience:    audience,
 		Scopes:      code.Scopes,
 		Roles:       roles,
 		Permissions: permissions,
@@ -840,30 +966,13 @@ func (s *AuthorizationCodeStrategy) issueTokens(ctx context.Context, client *dom
 	}
 	raw, err := s.tokenGen.Generate(ctx, token)
 	if err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating access token", err)
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating access token", err)
 	}
 	token.Raw = raw
 	if err := s.tokenRepo.Save(ctx, token); err != nil {
-		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "saving access token", err)
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "saving access token", err)
 	}
-	refreshRaw, err := s.issueAuthCodeRefreshToken(ctx, client.ID, code, now)
-	if err != nil {
-		return nil, err
-	}
-	idToken, err := s.maybeIssueIDToken(ctx, client.ID, code, raw, now, activeAccountID)
-	if err != nil {
-		return nil, err
-	}
-	return &domain.GrantResponse{
-		AccessToken:  raw,
-		IDToken:      idToken,
-		TokenType:    string(dpopTokenType(dpopJKT)),
-		ExpiresIn:    int(s.ttl.Seconds()),
-		RefreshToken: refreshRaw,
-		Scope:        strings.Join(code.Scopes, " "),
-		ActorType:    domain.ActorTypeUser,
-		Subject:      code.Subject,
-	}, nil
+	return raw, nil
 }
 
 // maybeIssueIDToken returns the OIDC ID token when the code's scope set
@@ -1020,6 +1129,7 @@ func (s *AuthorizationCodeStrategy) issueAuthCodeRefreshToken(ctx context.Contex
 		ClientID:  clientID,
 		Subject:   code.Subject,
 		Scopes:    code.Scopes,
+		Resources: code.Resources,
 		IssuedAt:  now,
 		ExpiresAt: now.Add(s.refreshTTL),
 	}

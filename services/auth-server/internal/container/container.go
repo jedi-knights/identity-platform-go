@@ -560,7 +560,24 @@ func clientCredentialsStrategyProvider(ctx context.Context, c *platform.Containe
 	fetcher := platform.MustResolve[ports.SubjectPermissionsFetcher](ctx, c)
 	assertionAuth := platform.MustResolve[*application.ClientAssertionValidator](ctx, c)
 	ttl, refreshTTL := tokenTTLs(cfg)
-	return application.NewClientCredentialsStrategy(cw.authenticator, repos.token, repos.refresh, gen, fetcher, ttl, refreshTTL, assertionAuth), nil
+	return application.NewClientCredentialsStrategy(cw.authenticator, repos.token, repos.refresh, gen, fetcher, ttl, refreshTTL, assertionAuth).
+		WithResourceResolver(resourceResolver(cfg)), nil
+}
+
+// resourceResolver builds the RFC 8707 resource-indicator resolver every
+// grant strategy shares (ADR-0030). It is constructed per strategy rather
+// than registered as a container type because it holds only two config-
+// derived slices — there is no lifecycle to manage and no reason for the
+// strategies to resolve it through the container.
+//
+// It is wired unconditionally, including when the deployment configured
+// neither AUTH_RESOURCE_INDICATORS nor AUTH_JWT_AUDIENCE: in that state the
+// allow-list is empty, so any `resource` a client names is rejected with
+// invalid_target. That is the correct answer — the server has not been told
+// about any resource server — and it keeps the "nil resolver" branch in the
+// strategies reachable only from unit tests.
+func resourceResolver(cfg *config.Config) *application.ResourceResolver {
+	return application.NewResourceResolver(cfg.AllowedResources(), cfg.JWT.Audience)
 }
 
 func authorizationCodeStrategyProvider(ctx context.Context, c *platform.Container) (*application.AuthorizationCodeStrategy, error) {
@@ -590,7 +607,9 @@ func authorizationCodeStrategyProvider(ctx context.Context, c *platform.Containe
 	// (Epic 8 / E8-S4).
 	userPlansFetcher, _ := platform.Resolve[ports.UserPlansFetcher](ctx, c)
 	strategy := application.NewAuthorizationCodeStrategy(cw.authenticator, codeRepo, repos.token, repos.refresh, gen, fetcher, claimsFetcher, idTokenGen, ttl, refreshTTL, idTokenTTL, assertionAuth)
-	return strategy.WithActiveAccountFetcher(activeAccountFetcher).WithUserPlansFetcher(userPlansFetcher), nil
+	return strategy.WithActiveAccountFetcher(activeAccountFetcher).
+		WithUserPlansFetcher(userPlansFetcher).
+		WithResourceResolver(resourceResolver(cfg)), nil
 }
 
 func refreshTokenStrategyProvider(ctx context.Context, c *platform.Container) (*application.RefreshTokenStrategy, error) {
@@ -606,7 +625,8 @@ func refreshTokenStrategyProvider(ctx context.Context, c *platform.Container) (*
 	ttl, refreshTTL := tokenTTLs(cfg)
 	activeAccountFetcher, _ := platform.Resolve[ports.ActiveAccountFetcher](ctx, c)
 	strategy := application.NewRefreshTokenStrategy(cw.authenticator, repos.token, repos.refresh, gen, fetcher, ttl, refreshTTL, assertionAuth)
-	return strategy.WithActiveAccountFetcher(activeAccountFetcher), nil
+	return strategy.WithActiveAccountFetcher(activeAccountFetcher).
+		WithResourceResolver(resourceResolver(cfg)), nil
 }
 
 // tokenExchangeStrategyProvider wires the RFC 8693 token-exchange
@@ -615,6 +635,7 @@ func refreshTokenStrategyProvider(ctx context.Context, c *platform.Container) (*
 // uses, so a token revoked via ADR-0014's refresh-token cascade is
 // already unmintable here without any token-exchange-specific work.
 func tokenExchangeStrategyProvider(ctx context.Context, c *platform.Container) (*application.TokenExchangeStrategy, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
 	cw, err := platform.Resolve[*clientWiring](ctx, c)
 	if err != nil {
 		return nil, err
@@ -630,6 +651,9 @@ func tokenExchangeStrategyProvider(ctx context.Context, c *platform.Container) (
 		TokenValidator: validator,
 		TokenRepo:      repos.token,
 		TokenGen:       gen,
+		// ADR-0030: RFC 8693 §2.1's audience and resource are validated
+		// against the same allow-list every other grant uses.
+		ResourceResolver: resourceResolver(cfg),
 	}), nil
 }
 
@@ -649,7 +673,8 @@ func deviceCodeStrategyProvider(ctx context.Context, c *platform.Container) (*ap
 	gen := platform.MustResolve[application.TokenGenerator](ctx, c)
 	fetcher := platform.MustResolve[ports.SubjectPermissionsFetcher](ctx, c)
 	ttl, refreshTTL := tokenTTLs(cfg)
-	return application.NewDeviceCodeStrategy(cw.authenticator, deviceAuthRepo, repos.token, repos.refresh, gen, fetcher, ttl, refreshTTL), nil
+	return application.NewDeviceCodeStrategy(cw.authenticator, deviceAuthRepo, repos.token, repos.refresh, gen, fetcher, ttl, refreshTTL).
+		WithResourceResolver(resourceResolver(cfg)), nil
 }
 
 // samlBearerStrategyProvider wires the RFC 7522 grant (ADR-0026).
@@ -673,7 +698,7 @@ func samlBearerStrategyProvider(ctx context.Context, c *platform.Container) (*ap
 	return application.NewSAMLBearerStrategy(
 		cw.authenticator, repos.token, repos.refresh, gen,
 		application.NewSAMLBearerValidator(), tokenEndpointURL, ttl,
-	), nil
+	).WithResourceResolver(resourceResolver(cfg)), nil
 }
 
 func grantRegistryProvider(ctx context.Context, c *platform.Container) (*application.GrantStrategyRegistry, error) {

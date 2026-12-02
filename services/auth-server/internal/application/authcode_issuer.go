@@ -63,6 +63,7 @@ func (i *authorizationCodeIssuer) Issue(ctx context.Context, req ports.IssueCode
 		Subject:              req.Subject,
 		RedirectURI:          req.RedirectURI,
 		Scopes:               append([]string(nil), req.Scopes...),
+		Resources:            append([]string(nil), req.Resources...),
 		CodeChallenge:        req.CodeChallenge,
 		CodeChallengeMethod:  req.CodeChallengeMethod,
 		Nonce:                req.Nonce,

@@ -31,6 +31,10 @@ type SAMLBearerStrategy struct {
 	validator        *SAMLBearerValidator
 	tokenEndpointURL string // expected AudienceRestriction / SubjectConfirmationData.Recipient
 	ttl              time.Duration
+	// resourceResolver resolves the RFC 8707 `resource` parameter
+	// against this deployment's allow-list (ADR-0030). Nil = not
+	// wired; a request naming a resource is refused.
+	resourceResolver *ResourceResolver
 }
 
 // NewSAMLBearerStrategy wires the strategy with its collaborators.
@@ -69,15 +73,9 @@ func (s *SAMLBearerStrategy) Handle(ctx context.Context, req domain.GrantRequest
 		return nil, fmt.Errorf("%w: assertion is required", ErrInvalidRequest)
 	}
 
-	client, err := s.clientAuth.Authenticate(ctx, req.ClientID, req.ClientSecret)
+	client, err := s.authenticateAssertingClient(ctx, req)
 	if err != nil {
 		return nil, err
-	}
-	if !client.HasGrantType(domain.GrantTypeSAML2Bearer) {
-		return nil, fmt.Errorf("%w: grant type not allowed for client", ErrUnauthorizedClient)
-	}
-	if client.TrustedIssuerCert == "" {
-		return nil, fmt.Errorf("%w: client has no trusted issuer certificate registered", ErrInvalidGrant)
 	}
 
 	validated, err := s.validator.Validate([]byte(req.SAMLAssertion), client.TrustedIssuerCert, s.tokenEndpointURL)
@@ -90,7 +88,38 @@ func (s *SAMLBearerStrategy) Handle(ctx context.Context, req domain.GrantRequest
 		return nil, err
 	}
 
-	return s.issueToken(ctx, client, validated, scopes)
+	// RFC 8707 §2 (ADR-0030) — resolve before minting.
+	audience, err := resolveGrantResources(s.resourceResolver, req.Resources)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.issueToken(ctx, client, validated, scopes, audience)
+}
+
+// authenticateAssertingClient authenticates the client presenting the SAML
+// assertion and confirms it is registered for this grant with a trusted
+// issuer certificate.
+//
+// RFC 7522 §2.1 scope: the assertion is the *authorization grant*, so the
+// client still authenticates by its own credentials — it is never trusted
+// solely because it produced a well-formed assertion. Without a registered
+// TrustedIssuerCert there is nothing to verify the signature against, which
+// is invalid_grant rather than a server error.
+func (s *SAMLBearerStrategy) authenticateAssertingClient(
+	ctx context.Context, req domain.GrantRequest,
+) (*domain.Client, error) {
+	client, err := s.clientAuth.Authenticate(ctx, req.ClientID, req.ClientSecret)
+	if err != nil {
+		return nil, err
+	}
+	if !client.HasGrantType(domain.GrantTypeSAML2Bearer) {
+		return nil, fmt.Errorf("%w: grant type not allowed for client", ErrUnauthorizedClient)
+	}
+	if client.TrustedIssuerCert == "" {
+		return nil, fmt.Errorf("%w: client has no trusted issuer certificate registered", ErrInvalidGrant)
+	}
+	return client, nil
 }
 
 // resolveSAMLScopes intersects requested scopes with the client's
@@ -112,7 +141,7 @@ func resolveSAMLScopes(client *domain.Client, requested []string) ([]string, err
 	return scopes, nil
 }
 
-func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Client, validated *ValidatedSAMLAssertion, scopes []string) (*domain.GrantResponse, error) {
+func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Client, validated *ValidatedSAMLAssertion, scopes, audience []string) (*domain.GrantResponse, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -122,6 +151,7 @@ func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Clie
 		ID:       tokenID,
 		ClientID: client.ID,
 		Subject:  validated.Subject,
+		Audience: audience,
 		Scopes:   scopes,
 		// The assertion's Subject is the human resource owner the SAML IdP
 		// vouched for — mirrors AuthorizationCodeStrategy's ADR-0015
@@ -148,4 +178,12 @@ func (s *SAMLBearerStrategy) issueToken(ctx context.Context, client *domain.Clie
 		ActorType:   domain.ActorTypeUser,
 		Subject:     validated.Subject,
 	}, nil
+}
+
+// WithResourceResolver wires RFC 8707 resource-indicator resolution
+// (ADR-0030). Returns the receiver so it can be chained at the
+// composition root.
+func (s *SAMLBearerStrategy) WithResourceResolver(r *ResourceResolver) *SAMLBearerStrategy {
+	s.resourceResolver = r
+	return s
 }

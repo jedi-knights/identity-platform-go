@@ -202,3 +202,98 @@ func TestLoad_IDTokenTTLSecondsDefaultsTo300(t *testing.T) {
 		t.Errorf("default IDTokenTTLSeconds = %d, want 300", cfg.JWT.IDTokenTTLSeconds)
 	}
 }
+
+// ADR-0030 — AUTH_RESOURCE_INDICATORS is the RFC 8707 allow-list. It is
+// comma-separated on the wire, same shape as AUTH_JWT_AUDIENCE.
+func TestLoad_ResourceIndicatorsReadFromEnv(t *testing.T) {
+	// Arrange
+	t.Setenv("AUTH_RESOURCE_INDICATORS", "https://a.example.com,https://b.example.com")
+
+	// Act
+	cfg, err := config.Load()
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	if len(cfg.Resource.Indicators) != len(want) {
+		t.Fatalf("Resource.Indicators = %q, want %q", cfg.Resource.Indicators, want)
+	}
+	for i := range want {
+		if cfg.Resource.Indicators[i] != want[i] {
+			t.Fatalf("Resource.Indicators = %q, want %q", cfg.Resource.Indicators, want)
+		}
+	}
+}
+
+func TestLoad_ResourceIndicatorsDefaultEmpty(t *testing.T) {
+	// Arrange — variable deliberately absent.
+	t.Setenv("AUTH_RESOURCE_INDICATORS", "")
+
+	// Act
+	cfg, err := config.Load()
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.Resource.Indicators) != 0 {
+		t.Fatalf("Resource.Indicators = %q, want empty", cfg.Resource.Indicators)
+	}
+}
+
+// AllowedResources is the resolution rule from ADR-0030: an unset allow-list
+// falls back to the deployment-wide audience, so a deployment that configures
+// nothing still rejects every resource it does not know about rather than
+// accepting anything.
+func TestAllowedResources(t *testing.T) {
+	tests := []struct {
+		name       string
+		indicators []string
+		audience   []string
+		want       []string
+	}{
+		{
+			name:       "explicit allow-list wins",
+			indicators: []string{"https://a.example.com"},
+			audience:   []string{"https://aud.example.com"},
+			want:       []string{"https://a.example.com"},
+		},
+		{
+			name:       "unset allow-list falls back to the audience",
+			indicators: nil,
+			audience:   []string{"https://aud.example.com"},
+			want:       []string{"https://aud.example.com"},
+		},
+		{
+			name:       "both unset yields nothing askable",
+			indicators: nil,
+			audience:   nil,
+			want:       nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			cfg := config.Config{
+				JWT:      config.JWTConfig{Audience: tc.audience},
+				Resource: config.ResourceConfig{Indicators: tc.indicators},
+			}
+
+			// Act
+			got := cfg.AllowedResources()
+
+			// Assert
+			if len(got) != len(tc.want) {
+				t.Fatalf("AllowedResources() = %q, want %q", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("AllowedResources() = %q, want %q", got, tc.want)
+				}
+			}
+		})
+	}
+}

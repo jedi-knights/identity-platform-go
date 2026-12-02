@@ -51,6 +51,13 @@ type IssueCodeRequest struct {
 	// that validates the shape, and the value here has already
 	// passed that check.
 	AuthorizationDetails []domain.AuthorizationDetail
+
+	// Resources is the RFC 8707 resource-indicator set captured at
+	// /oauth/authorize (ADR-0030). The issuer carries it onto the
+	// AuthorizationCode without inspection — the authorize handler is the
+	// only place that validates the syntax, and this value already
+	// passed that check.
+	Resources []string
 }
 
 // AuthorizationCodeIssuer mints a fresh authorization code, persists it via

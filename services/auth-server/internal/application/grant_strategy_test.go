@@ -835,3 +835,266 @@ func TestRefreshTokenStrategy_Handle_FetcherErrorIsNonFatal(t *testing.T) {
 		t.Errorf("saved.ActiveAccountID = %q, want empty on fetcher error (non-fatal)", saved.ActiveAccountID)
 	}
 }
+
+// --- ADR-0030 / RFC 8707 resource indicators ---
+
+// newResourceTestClient builds a client allowed to use client_credentials.
+func newResourceTestClient() *domain.Client {
+	return newTestClient(
+		"my-client", "my-secret",
+		[]string{"read"},
+		[]domain.GrantType{domain.GrantTypeClientCredentials},
+	)
+}
+
+func TestClientCredentialsStrategy_AllowedResource_BecomesTokenAudience(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://api.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved, ok := tokenRepo.tokens[resp.AccessToken]
+	if !ok {
+		t.Fatal("access token was not saved")
+	}
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://api.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://api.example.com]", saved.Audience)
+	}
+}
+
+func TestClientCredentialsStrategy_UnknownResource_RejectedWithInvalidTarget(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://evil.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+	if len(tokenRepo.tokens) != 0 {
+		t.Error("a token was issued despite an unrecognised resource")
+	}
+}
+
+func TestClientCredentialsStrategy_NoResourceRequested_UsesDeploymentDefault(t *testing.T) {
+	// Backwards compatibility: the pre-ADR-0030 wire shape must be unchanged.
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	resolver := application.NewResourceResolver(
+		[]string{"https://api.example.com"}, []string{"https://default.example.com"})
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	).WithResourceResolver(resolver)
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := tokenRepo.tokens[resp.AccessToken]
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://default.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://default.example.com]", saved.Audience)
+	}
+}
+
+// A deployment that never wired a resolver must refuse a resource request
+// rather than silently ignoring it and minting a wider token than asked for.
+func TestClientCredentialsStrategy_NoResolverWired_RejectsResourceRequest(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	auth.clients["my-client"] = newResourceTestClient()
+	strategy := application.NewClientCredentialsStrategy(
+		auth, tokenRepo, newMockRefreshTokenRepo(), &mockTokenGen{}, nil, time.Hour, 7*24*time.Hour, nil,
+	)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resources:    []string{"https://api.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+}
+
+// --- ADR-0030: refresh_token narrows within the original grant ---
+
+func TestRefreshTokenStrategy_InheritsGrantResourcesWhenNoneRequested(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshRepo := newMockRefreshTokenRepo()
+	auth.clients["client1"] = newTestClient("client1", "secret", []string{"read"}, []domain.GrantType{domain.GrantTypeRefreshToken})
+	seedRefreshToken(t, refreshRepo, "refresh-raw-1", "client1", "client1", []string{"read"}, 7*24*time.Hour)
+	stored, err := refreshRepo.FindByRaw(context.Background(), "refresh-raw-1")
+	if err != nil {
+		t.Fatalf("FindByRaw: %v", err)
+	}
+	stored.Resources = []string{"https://a.example.com", "https://b.example.com"}
+	strategy := newRefreshTokenStrategy(auth, tokenRepo, refreshRepo).
+		WithResourceResolver(application.NewResourceResolver(
+			[]string{"https://a.example.com", "https://b.example.com"}, nil))
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeRefreshToken,
+		ClientID:     "client1",
+		ClientSecret: "secret",
+		RefreshToken: "refresh-raw-1",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := tokenRepo.tokens[resp.AccessToken]
+	want := []string{"https://a.example.com", "https://b.example.com"}
+	if len(saved.Audience) != len(want) {
+		t.Fatalf("saved.Audience = %q, want %q", saved.Audience, want)
+	}
+}
+
+func TestRefreshTokenStrategy_NarrowsToASubsetOfTheGrant(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshRepo := newMockRefreshTokenRepo()
+	auth.clients["client1"] = newTestClient("client1", "secret", []string{"read"}, []domain.GrantType{domain.GrantTypeRefreshToken})
+	seedRefreshToken(t, refreshRepo, "refresh-raw-1", "client1", "client1", []string{"read"}, 7*24*time.Hour)
+	stored, _ := refreshRepo.FindByRaw(context.Background(), "refresh-raw-1")
+	stored.Resources = []string{"https://a.example.com", "https://b.example.com"}
+	strategy := newRefreshTokenStrategy(auth, tokenRepo, refreshRepo).
+		WithResourceResolver(application.NewResourceResolver(
+			[]string{"https://a.example.com", "https://b.example.com"}, nil))
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeRefreshToken,
+		ClientID:     "client1",
+		ClientSecret: "secret",
+		RefreshToken: "refresh-raw-1",
+		Resources:    []string{"https://b.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	saved := tokenRepo.tokens[resp.AccessToken]
+	if len(saved.Audience) != 1 || saved.Audience[0] != "https://b.example.com" {
+		t.Errorf("saved.Audience = %q, want [https://b.example.com]", saved.Audience)
+	}
+}
+
+// Widening at refresh is the attack: the resource is allowed by the
+// deployment, but this grant never authorized it.
+func TestRefreshTokenStrategy_CannotWidenBeyondTheGrant(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshRepo := newMockRefreshTokenRepo()
+	auth.clients["client1"] = newTestClient("client1", "secret", []string{"read"}, []domain.GrantType{domain.GrantTypeRefreshToken})
+	seedRefreshToken(t, refreshRepo, "refresh-raw-1", "client1", "client1", []string{"read"}, 7*24*time.Hour)
+	stored, _ := refreshRepo.FindByRaw(context.Background(), "refresh-raw-1")
+	stored.Resources = []string{"https://a.example.com"}
+	strategy := newRefreshTokenStrategy(auth, tokenRepo, refreshRepo).
+		WithResourceResolver(application.NewResourceResolver(
+			[]string{"https://a.example.com", "https://b.example.com"}, nil))
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeRefreshToken,
+		ClientID:     "client1",
+		ClientSecret: "secret",
+		RefreshToken: "refresh-raw-1",
+		Resources:    []string{"https://b.example.com"},
+	})
+
+	// Assert
+	if !errors.Is(err, domain.ErrInvalidTarget) {
+		t.Fatalf("err = %v, want it to wrap domain.ErrInvalidTarget", err)
+	}
+}
+
+// The rotated refresh token must carry the original grant's resources, or
+// the next refresh would silently lose the restriction.
+func TestRefreshTokenStrategy_RotatedTokenCarriesGrantResources(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshRepo := newMockRefreshTokenRepo()
+	auth.clients["client1"] = newTestClient("client1", "secret", []string{"read"}, []domain.GrantType{domain.GrantTypeRefreshToken})
+	seedRefreshToken(t, refreshRepo, "refresh-raw-1", "client1", "client1", []string{"read"}, 7*24*time.Hour)
+	stored, _ := refreshRepo.FindByRaw(context.Background(), "refresh-raw-1")
+	stored.Resources = []string{"https://a.example.com"}
+	strategy := newRefreshTokenStrategy(auth, tokenRepo, refreshRepo).
+		WithResourceResolver(application.NewResourceResolver([]string{"https://a.example.com"}, nil))
+
+	// Act
+	resp, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeRefreshToken,
+		ClientID:     "client1",
+		ClientSecret: "secret",
+		RefreshToken: "refresh-raw-1",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	rotated, err := refreshRepo.FindByRaw(context.Background(), resp.RefreshToken)
+	if err != nil {
+		t.Fatalf("rotated refresh token not found: %v", err)
+	}
+	if len(rotated.Resources) != 1 || rotated.Resources[0] != "https://a.example.com" {
+		t.Errorf("rotated.Resources = %q, want [https://a.example.com]", rotated.Resources)
+	}
+}
