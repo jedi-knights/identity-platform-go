@@ -186,3 +186,84 @@ func TestClientAuthenticator_Authenticate_ClientNotFound(t *testing.T) {
 		t.Fatal("expected error when client metadata not found, got nil")
 	}
 }
+
+// recordPath answers every request with a minimal client document and records
+// the raw, still-escaped path the registry actually received.
+func recordPath(t *testing.T, got *string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*got = r.URL.EscapedPath()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"client_id":   "whatever",
+			"grant_types": []string{"client_credentials"},
+			"active":      true,
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestClientAuthenticator_Lookup_EscapesClientIDPathSegment pins the client_id
+// into exactly one path segment of GET /clients/{id}.
+//
+// Today's identifiers are generated hex, so plain concatenation happens to be
+// safe. It stops being safe the moment an identifier can contain a separator —
+// which is precisely what a Client Identifier URL is (ADR-0032) — and the
+// failure mode is not a 404 but a request to a *different registry route*.
+func TestClientAuthenticator_Lookup_EscapesClientIDPathSegment(t *testing.T) {
+	tests := []struct {
+		name     string
+		clientID string
+		wantPath string
+	}{
+		{
+			name:     "generated hex identifier is unchanged",
+			clientID: "a1b2c3d4e5f60718",
+			wantPath: "/clients/a1b2c3d4e5f60718",
+		},
+		{
+			name:     "client identifier URL survives as one segment",
+			clientID: "https://app.example.com/client",
+			wantPath: "/clients/https:%2F%2Fapp.example.com%2Fclient",
+		},
+		{
+			name:     "traversal cannot reach another route",
+			clientID: "../clients/validate",
+			wantPath: "/clients/..%2Fclients%2Fvalidate",
+		},
+		{
+			name:     "query separator cannot be injected",
+			clientID: "abc?active=false",
+			wantPath: "/clients/abc%3Factive=false",
+		},
+		{
+			name:     "fragment separator cannot be injected",
+			clientID: "abc#frag",
+			wantPath: "/clients/abc%23frag",
+		},
+		{
+			name:     "space is encoded",
+			clientID: "two words",
+			wantPath: "/clients/two%20words",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			var gotPath string
+			srv := recordPath(t, &gotPath)
+			auth := clientregistry.NewClientAuthenticator(srv.URL, srv.Client())
+
+			// Act
+			if _, err := auth.Lookup(context.Background(), tc.clientID); err != nil {
+				t.Fatalf("Lookup(%q): %v", tc.clientID, err)
+			}
+
+			// Assert
+			if gotPath != tc.wantPath {
+				t.Errorf("registry received path %q, want %q", gotPath, tc.wantPath)
+			}
+		})
+	}
+}
