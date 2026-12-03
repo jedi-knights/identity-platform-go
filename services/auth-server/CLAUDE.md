@@ -50,6 +50,23 @@ Verification is RS256-only (RFC 8725 §3.1 algorithm-confusion defence, same sta
 
 `application.ClientAssertionValidator` is **not** an adapter — it lives in `internal/application` alongside the grant strategies, depending only on `ports.ClientLookup` and `ports.ClientJWKSFetcher`. This is deliberate: `jwtutil.ParseRS256` cannot be reused here because it hard-enforces the platform's own RFC 9068 `at+jwt` JOSE header, which a third-party client assertion never carries.
 
+### Fetching a client's `jwks_uri` — guarded egress
+
+A registered `jwks_uri` is a URL a *client* chose, which makes `jwks.PerClientFetcher` the one outbound adapter in this service that does not talk to a sibling at an operator-configured address. It therefore fetches through `adapters/outbound/clientfetch.Fetcher`, **never** the container's shared `*http.Client`:
+
+| Control | Why |
+|---|---|
+| `https` only (`http` + loopback when `AUTH_CLIENT_FETCH_ALLOW_LOCALHOST=true`) | A plaintext fetch of a verification key is trivially MITM-able |
+| Resolved address screened against RFC 6890 special-use ranges **at dial time** | Blocks `169.254.169.254`, private ranges, loopback. Dial time, not parse time: validating a hostname and letting `net/http` resolve it again when it dials is a DNS-rebinding hole, since the two lookups can disagree. The check runs in `net.Dialer.Control`, after resolution and before connect, on the concrete address |
+| Redirects never followed (`CheckRedirect` → `http.ErrUseLastResponse`) | A guard on the first hop is worthless if the second is followed; a 3xx is just a failed fetch |
+| `Proxy: nil` | `ProxyFromEnvironment` would dial the proxy's address, so the guard would screen the proxy and the proxy would fetch the blocked target for us |
+| Response body capped (64 KiB default), over-cap is an error not a truncation | A truncated document that still parses is the dangerous outcome |
+| `Accept: application/json` and nothing else — no cookies, no user information | The upstream is a host the client controls |
+
+**Do not "simplify" this by reusing the shared client.** The shared client reaches `client-registry-service`, `identity-service` and `entitlements-service` at cluster-internal addresses, which are precisely the addresses `clientfetch` refuses — hardening it in place would break every inter-service call. Two clients is the point, not an oversight.
+
+`clientfetch.CheckAddr` is exported so ADR-0032's Client ID Metadata Document resolution reuses this exact table rather than deriving its own.
+
 ---
 
 ## Adding a New Grant Type
@@ -78,7 +95,8 @@ Nothing else changes — `GrantStrategyRegistry.Handle` dispatches via `Supports
 | Client authentication | `ports.ClientAuthenticator` | `adapters/outbound/clientregistry` | `AUTH_CLIENT_REGISTRY_URL` | In-memory client repo |
 | User authentication | `ports.UserAuthenticator` | `adapters/outbound/identityservice` | `AUTH_IDENTITY_SERVICE_URL` | Nil (auth_code stub always errors) |
 | RBAC permissions | `ports.SubjectPermissionsFetcher` | `adapters/outbound/policy` | `AUTH_POLICY_URL` | Nil (tokens issued without roles/permissions) |
-| Client-assertion JWKS resolution | `ports.ClientJWKSFetcher` | `adapters/outbound/jwks` (ADR-0023) | — always wired | Per-client-URI cache; no env var — every client's `jwks_uri` is fetched on demand |
+| Client-assertion JWKS resolution | `ports.ClientJWKSFetcher` | `adapters/outbound/jwks` (ADR-0023) | — always wired | Per-client-URI cache; no env var — every client's `jwks_uri` is fetched on demand, through the guarded `clientfetch.Fetcher` |
+| Client-supplied URL egress | — (concrete `*clientfetch.Fetcher`) | `adapters/outbound/clientfetch` | `AUTH_CLIENT_FETCH_ALLOW_LOCALHOST` (default `false`) | — always wired; the flag only relaxes the loopback rule for local development |
 
 When a URL env var is unset, `container.go` wires the fallback. This allows auth-server to run in isolation during development.
 

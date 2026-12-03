@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	inboundhttp "github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/inbound/http"
+	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/clientfetch"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/clientregistry"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/entitlementsservice"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/identityservice"
@@ -75,6 +76,7 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, pushedAuthorizationRequestRepositoryProvider)
 	platform.Register(c, deviceAuthorizationRepositoryProvider)
 	platform.Register(c, clientAssertionReplayRepositoryProvider)
+	platform.Register(c, clientSuppliedFetcherProvider)
 	platform.Register(c, clientJWKSFetcherProvider)
 	platform.Register(c, dpopProofRepositoryProvider)
 	platform.Register(c, dpopValidatorProvider)
@@ -286,8 +288,22 @@ func clientAssertionReplayRepositoryProvider(ctx context.Context, c *platform.Co
 // token-introspection-service, which verify tokens *this* platform
 // issued rather than third-party client assertions.
 func clientJWKSFetcherProvider(ctx context.Context, c *platform.Container) (ports.ClientJWKSFetcher, error) {
-	httpClient := platform.MustResolve[*http.Client](ctx, c)
-	return jwksadapter.NewPerClientFetcher(httpClient), nil
+	fetcher := platform.MustResolve[*clientfetch.Fetcher](ctx, c)
+	return jwksadapter.NewPerClientFetcher(fetcher), nil
+}
+
+// clientSuppliedFetcherProvider builds the guarded fetcher used for any URL a
+// client chose rather than an operator.
+//
+// This is deliberately a second HTTP client, not a hardening of the shared
+// one: the shared client reaches client-registry-service, identity-service
+// and entitlements-service at cluster-internal addresses, which are exactly
+// the addresses this fetcher refuses.
+func clientSuppliedFetcherProvider(ctx context.Context, c *platform.Container) (*clientfetch.Fetcher, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	return clientfetch.New(clientfetch.Config{
+		AllowLoopback: cfg.ClientFetch.AllowLocalhost,
+	}), nil
 }
 
 // clientAssertionValidatorProvider wires the RFC 7523 JWT-bearer client-

@@ -8,6 +8,14 @@
 // Failure semantics are fail-closed: any error from the upstream —
 // network failure, non-200 response, malformed JWKS, unknown kid — is
 // returned to the caller. The fetcher never silently returns a nil key.
+//
+// The URI being fetched is one a client registered, not one an operator
+// configured, so every request goes through clientfetch.Fetcher rather than
+// the container's shared *http.Client: https only, resolved addresses
+// screened at dial time, no redirects, and a capped response body. The
+// dependency is on the concrete guarded fetcher by design — taking an
+// interface here would make "this fetch is guarded" a wiring convention
+// instead of a compile-time fact.
 package jwks
 
 import (
@@ -18,10 +26,10 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net/http"
 	"sync"
 	"time"
 
+	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/clientfetch"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/ports"
 )
 
@@ -51,18 +59,18 @@ type keySet struct {
 // PerClientFetcher resolves (jwksURI, kid) -> *rsa.PublicKey, caching one
 // key set per URI. Safe for concurrent use.
 type PerClientFetcher struct {
-	client   *http.Client
+	fetch    *clientfetch.Fetcher
 	cacheTTL time.Duration
 
 	mu      sync.Mutex
 	entries map[string]*keySet // jwksURI -> keySet
 }
 
-// NewPerClientFetcher constructs a fetcher using httpClient for upstream
-// requests.
-func NewPerClientFetcher(httpClient *http.Client) *PerClientFetcher {
+// NewPerClientFetcher constructs a fetcher that retrieves key sets through
+// fetch, the guarded client-supplied-URL fetcher.
+func NewPerClientFetcher(fetch *clientfetch.Fetcher) *PerClientFetcher {
 	return &PerClientFetcher{
-		client:   httpClient,
+		fetch:    fetch,
 		cacheTTL: defaultCacheTTL,
 		entries:  make(map[string]*keySet),
 	}
@@ -103,21 +111,18 @@ func (f *PerClientFetcher) entryFor(jwksURI string) *keySet {
 	return ks
 }
 
+// fetchJWKS retrieves and parses the key-set document at jwksURI.
+//
+// The URL refusals, address screening, redirect refusal, status check and
+// body size cap all live in clientfetch and are wrapped here unchanged, so a
+// caller can still tell a refusal from a bad document with errors.Is.
 func (f *PerClientFetcher) fetchJWKS(ctx context.Context, jwksURI string) (jwksDoc, error) {
 	var doc jwksDoc
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
-	if err != nil {
-		return doc, fmt.Errorf("jwks: build request: %w", err)
-	}
-	resp, err := f.client.Do(req)
+	body, err := f.fetch.Get(ctx, jwksURI)
 	if err != nil {
 		return doc, fmt.Errorf("jwks: fetch: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return doc, fmt.Errorf("jwks: upstream status %d", resp.StatusCode)
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
+	if err := json.Unmarshal(body, &doc); err != nil {
 		return doc, fmt.Errorf("jwks: decode: %w", err)
 	}
 	return doc, nil

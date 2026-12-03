@@ -297,3 +297,37 @@ func TestAllowedResources(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_ClientFetchAllowLocalhost_DefaultsToFalse(t *testing.T) {
+	// Arrange — the one setting that re-opens 127.0.0.1 to a URL a client
+	// chose. An operator who sets nothing must get the guarded behaviour.
+	t.Setenv("AUTH_JWT_SIGNING_KEY", strings.Repeat("a", 32))
+
+	// Act
+	cfg, err := config.Load()
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ClientFetch.AllowLocalhost {
+		t.Error("client_fetch.allow_localhost defaulted to true; want false")
+	}
+}
+
+func TestLoad_ClientFetchAllowLocalhost_ReadsEnv(t *testing.T) {
+	// Arrange
+	t.Setenv("AUTH_JWT_SIGNING_KEY", strings.Repeat("a", 32))
+	t.Setenv("AUTH_CLIENT_FETCH_ALLOW_LOCALHOST", "true")
+
+	// Act
+	cfg, err := config.Load()
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.ClientFetch.AllowLocalhost {
+		t.Error("AUTH_CLIENT_FETCH_ALLOW_LOCALHOST=true did not reach the config")
+	}
+}

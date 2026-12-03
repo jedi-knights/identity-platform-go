@@ -7,14 +7,23 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/clientfetch"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/jwks"
 )
+
+// newTestFetcher builds a fetcher that permits loopback, which every test
+// against an httptest server needs: httptest listens on 127.0.0.1, the exact
+// address the guard exists to refuse.
+func newTestFetcher() *jwks.PerClientFetcher {
+	return jwks.NewPerClientFetcher(clientfetch.New(clientfetch.Config{AllowLoopback: true}))
+}
 
 type keyEntry struct {
 	kid string
@@ -64,7 +73,7 @@ func TestPerClientFetcher_FetchKey_Success(t *testing.T) {
 	// Arrange
 	priv := newRSAKey(t)
 	srv := fakeJWKSServer(t, nil, keyEntry{kid: "kid-a", pub: &priv.PublicKey})
-	f := jwks.NewPerClientFetcher(http.DefaultClient)
+	f := newTestFetcher()
 
 	// Act
 	got, err := f.FetchKey(context.Background(), srv.URL, "kid-a")
@@ -82,7 +91,7 @@ func TestPerClientFetcher_FetchKey_UnknownKid(t *testing.T) {
 	// Arrange
 	priv := newRSAKey(t)
 	srv := fakeJWKSServer(t, nil, keyEntry{kid: "kid-a", pub: &priv.PublicKey})
-	f := jwks.NewPerClientFetcher(http.DefaultClient)
+	f := newTestFetcher()
 
 	// Act
 	_, err := f.FetchKey(context.Background(), srv.URL, "kid-does-not-exist")
@@ -99,7 +108,7 @@ func TestPerClientFetcher_FetchKey_DifferentURIsAreIndependent(t *testing.T) {
 	privB := newRSAKey(t)
 	srvA := fakeJWKSServer(t, nil, keyEntry{kid: "kid-shared", pub: &privA.PublicKey})
 	srvB := fakeJWKSServer(t, nil, keyEntry{kid: "kid-shared", pub: &privB.PublicKey})
-	f := jwks.NewPerClientFetcher(http.DefaultClient)
+	f := newTestFetcher()
 
 	// Act
 	gotA, errA := f.FetchKey(context.Background(), srvA.URL, "kid-shared")
@@ -122,7 +131,7 @@ func TestPerClientFetcher_FetchKey_CachesWithinTTL(t *testing.T) {
 	priv := newRSAKey(t)
 	var hits atomic.Int64
 	srv := fakeJWKSServer(t, &hits, keyEntry{kid: "kid-a", pub: &priv.PublicKey})
-	f := jwks.NewPerClientFetcher(http.DefaultClient)
+	f := newTestFetcher()
 
 	// Act
 	if _, err := f.FetchKey(context.Background(), srv.URL, "kid-a"); err != nil {
@@ -144,7 +153,7 @@ func TestPerClientFetcher_FetchKey_UpstreamError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	f := jwks.NewPerClientFetcher(http.DefaultClient)
+	f := newTestFetcher()
 
 	// Act
 	_, err := f.FetchKey(context.Background(), srv.URL, "kid-a")
@@ -152,5 +161,56 @@ func TestPerClientFetcher_FetchKey_UpstreamError(t *testing.T) {
 	// Assert
 	if err == nil {
 		t.Fatal("expected error for upstream failure")
+	}
+}
+
+func TestPerClientFetcher_FetchKey_RefusesUnguardableURI(t *testing.T) {
+	// Arrange — the production shape of the fetcher: loopback refused, plain
+	// http refused. A client's registered jwks_uri is a string a stranger
+	// chose, so the refusal must happen here, before any connection, rather
+	// than relying on the caller to pre-screen it.
+	f := jwks.NewPerClientFetcher(clientfetch.New(clientfetch.Config{}))
+
+	tests := []struct {
+		name, uri string
+	}{
+		{name: "plain http", uri: "http://keys.example.com/jwks.json"},
+		{name: "file scheme", uri: "file:///etc/passwd"},
+		{name: "cloud metadata service", uri: "https://169.254.169.254/latest/meta-data/"},
+		{name: "loopback", uri: "https://127.0.0.1:1/jwks.json"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Act
+			_, err := f.FetchKey(context.Background(), tc.uri, "kid-a")
+
+			// Assert
+			if err == nil {
+				t.Fatalf("FetchKey(%q) succeeded; want a refusal", tc.uri)
+			}
+			if !errors.Is(err, clientfetch.ErrInvalidURL) && !errors.Is(err, clientfetch.ErrBlockedAddress) {
+				t.Fatalf("FetchKey(%q) error = %v, want ErrInvalidURL or ErrBlockedAddress", tc.uri, err)
+			}
+		})
+	}
+}
+
+func TestPerClientFetcher_FetchKey_DoesNotFollowRedirects(t *testing.T) {
+	// Arrange — a jwks_uri that bounces to somewhere else must fail, not
+	// quietly fetch keys from the redirect target.
+	priv := newRSAKey(t)
+	upstream := fakeJWKSServer(t, nil, keyEntry{kid: "kid-a", pub: &priv.PublicKey})
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, upstream.URL, http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+	f := newTestFetcher()
+
+	// Act
+	_, err := f.FetchKey(context.Background(), redirector.URL, "kid-a")
+
+	// Assert
+	if !errors.Is(err, clientfetch.ErrUnexpectedStatus) {
+		t.Fatalf("FetchKey error = %v, want ErrUnexpectedStatus", err)
 	}
 }
