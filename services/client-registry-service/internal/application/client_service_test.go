@@ -903,3 +903,87 @@ func TestClientService_WithAudit_NilEmitterPanics(t *testing.T) {
 	}()
 	_ = newSvc(t, newFakeClientRepo()).WithAudit(nil, "client-registry-service")
 }
+
+// TestCreateClient_RejectsNonHTTPSJWKSURI covers the admin surface of the same
+// gap TestRegister_RejectsNonHTTPSJWKSURI covers for RFC 7591: POST /clients
+// also writes jwks_uri straight to storage, and the route carries no
+// authentication middleware of its own.
+func TestCreateClient_RejectsNonHTTPSJWKSURI(t *testing.T) {
+	tests := []struct {
+		name, jwksURI string
+	}{
+		{name: "plain http", jwksURI: "http://keys.example.com/jwks.json"},
+		{name: "plain http to cloud metadata", jwksURI: "http://169.254.169.254/latest/meta-data/"},
+		{name: "file scheme", jwksURI: "file:///etc/passwd"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			repo := newFakeClientRepo()
+			svc := newSvc(t, repo)
+
+			// Act
+			_, err := svc.CreateClient(context.Background(), domain.CreateClientRequest{
+				Name:       "test client",
+				GrantTypes: []string{"client_credentials"},
+				JWKSURI:    tc.jwksURI,
+			})
+
+			// Assert
+			if err == nil {
+				t.Fatalf("CreateClient with jwks_uri %q succeeded; want a rejection", tc.jwksURI)
+			}
+			if !apperrors.IsBadRequest(err) {
+				t.Errorf("error = %v, want a bad-request AppError", err)
+			}
+			if len(repo.clients) != 0 {
+				t.Errorf("rejected request still persisted %d client(s)", len(repo.clients))
+			}
+		})
+	}
+}
+
+func TestCreateClient_AcceptsHTTPSJWKSURI(t *testing.T) {
+	// Arrange
+	const jwksURI = "https://keys.example.com/.well-known/jwks.json"
+	repo := newFakeClientRepo()
+	svc := newSvc(t, repo)
+
+	// Act
+	resp, err := svc.CreateClient(context.Background(), domain.CreateClientRequest{
+		Name:       "test client",
+		GrantTypes: []string{"client_credentials"},
+		JWKSURI:    jwksURI,
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("CreateClient: %v", err)
+	}
+	if repo.clients[resp.ClientID].JWKSURI != jwksURI {
+		t.Errorf("stored jwks_uri = %q, want %q", repo.clients[resp.ClientID].JWKSURI, jwksURI)
+	}
+}
+
+func TestCreateClient_AcceptsLoopbackJWKSURIWhenAllowed(t *testing.T) {
+	// Arrange — the development escape hatch, wired the same way as the
+	// registration service's.
+	const jwksURI = "http://localhost:9099/jwks.json"
+	repo := newFakeClientRepo()
+	svc := newSvc(t, repo).WithAllowLocalhost(true)
+
+	// Act
+	resp, err := svc.CreateClient(context.Background(), domain.CreateClientRequest{
+		Name:       "test client",
+		GrantTypes: []string{"client_credentials"},
+		JWKSURI:    jwksURI,
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("CreateClient: %v", err)
+	}
+	if repo.clients[resp.ClientID].JWKSURI != jwksURI {
+		t.Errorf("stored jwks_uri = %q, want %q", repo.clients[resp.ClientID].JWKSURI, jwksURI)
+	}
+}

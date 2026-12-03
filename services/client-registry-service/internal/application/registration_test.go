@@ -390,3 +390,81 @@ func TestNewRegistrationService_AuditPanicsOnNil(t *testing.T) {
 	}()
 	svc.WithAudit(nil, "")
 }
+
+// TestRegister_RejectsNonHTTPSJWKSURI covers the RFC 7591 §2 jwks_uri field,
+// which ADR-0023 made the opt-in for JWT-bearer client authentication. It was
+// the one registration URI never checked by the metadata scheme loop and went
+// straight to storage, so a registrant could point auth-server's verification
+// fetch at anything it could reach.
+func TestRegister_RejectsNonHTTPSJWKSURI(t *testing.T) {
+	tests := []struct {
+		name, jwksURI string
+	}{
+		{name: "plain http", jwksURI: "http://keys.example.com/jwks.json"},
+		{name: "plain http to cloud metadata", jwksURI: "http://169.254.169.254/latest/meta-data/"},
+		{name: "file scheme", jwksURI: "file:///etc/passwd"},
+		{name: "loopback over http", jwksURI: "http://127.0.0.1:6379/"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			svc, repo := newRegSvc(t, application.RegistrationServiceConfig{})
+
+			// Act
+			_, err := svc.Register(context.Background(), domain.RegistrationRequest{
+				RedirectURIs: []string{"https://example.com/cb"},
+				JWKSURI:      tc.jwksURI,
+			})
+
+			// Assert
+			regErr := registerErr(t, err)
+			if regErr.Code != domain.RegistrationErrorInvalidClientMetadata {
+				t.Errorf("code = %q, want %q", regErr.Code, domain.RegistrationErrorInvalidClientMetadata)
+			}
+			if len(repo.clients) != 0 {
+				t.Errorf("rejected registration still persisted %d client(s)", len(repo.clients))
+			}
+		})
+	}
+}
+
+func TestRegister_AcceptsHTTPSJWKSURI(t *testing.T) {
+	// Arrange
+	const jwksURI = "https://keys.example.com/.well-known/jwks.json"
+	svc, _ := newRegSvc(t, application.RegistrationServiceConfig{})
+
+	// Act
+	resp, err := svc.Register(context.Background(), domain.RegistrationRequest{
+		RedirectURIs: []string{"https://example.com/cb"},
+		JWKSURI:      jwksURI,
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if resp.JWKSURI != jwksURI {
+		t.Errorf("jwks_uri = %q, want %q", resp.JWKSURI, jwksURI)
+	}
+}
+
+func TestRegister_AcceptsLoopbackJWKSURIWhenAllowed(t *testing.T) {
+	// Arrange — the development escape hatch, the same one the redirect-URI
+	// and metadata-URI checks already honour.
+	const jwksURI = "http://localhost:9099/jwks.json"
+	svc, _ := newRegSvc(t, application.RegistrationServiceConfig{AllowLocalhost: true})
+
+	// Act
+	resp, err := svc.Register(context.Background(), domain.RegistrationRequest{
+		RedirectURIs: []string{"https://example.com/cb"},
+		JWKSURI:      jwksURI,
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if resp.JWKSURI != jwksURI {
+		t.Errorf("jwks_uri = %q, want %q", resp.JWKSURI, jwksURI)
+	}
+}
