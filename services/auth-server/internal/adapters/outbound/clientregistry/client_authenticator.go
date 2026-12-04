@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/jedi-knights/go-platform/apperrors"
 
@@ -150,8 +152,38 @@ func parseValidateResponse(resp *http.Response) error {
 	return nil
 }
 
+// clientURL builds the absolute URL for GET /clients/{id}, confining clientID
+// to exactly one path segment.
+//
+// Plain concatenation is safe only for today's generated hex identifiers. The
+// moment an identifier can contain a separator — which is exactly what a
+// Client Identifier URL is (ADR-0032) — concatenation stops producing the
+// route it reads like: "abc?active=false" becomes a query string on
+// /clients/abc, and "../clients/validate" addresses a different registry
+// route altogether. Escaping the segment is what makes the identifier opaque
+// to the path.
+//
+// Path carries the decoded form and RawPath the encoded one, which is what
+// lets url.URL.String emit the escaped segment; any path prefix on baseURL is
+// preserved, as string concatenation did.
+func (a *ClientAuthenticator) clientURL(clientID string) (string, error) {
+	base, err := url.Parse(a.baseURL)
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "parsing client-registry base URL", err)
+	}
+	prefix := strings.TrimSuffix(base.Path, "/")
+	escapedPrefix := strings.TrimSuffix(base.EscapedPath(), "/")
+	base.Path = prefix + "/clients/" + clientID
+	base.RawPath = escapedPrefix + "/clients/" + url.PathEscape(clientID)
+	return base.String(), nil
+}
+
 func (a *ClientAuthenticator) getClient(ctx context.Context, clientID string) (_ *domain.Client, retErr error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/clients/"+clientID, nil)
+	rawURL, err := a.clientURL(clientID)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.ErrCodeInternal, "building get-client request", err)
 	}
