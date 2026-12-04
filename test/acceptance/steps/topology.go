@@ -222,6 +222,12 @@ func startClientRegistryService(ctx context.Context) (*support.RunningService, e
 	}
 	return support.StartService(ctx, "client-registry-service", bin, port, []string{
 		"CLIENT_SERVER_PORT=" + strconv.Itoa(port),
+		// The JWT-bearer scenarios register a jwks_uri pointing at an
+		// httptest.Server on 127.0.0.1 (client_assertion_steps.go's
+		// startFakeJWKSServer), which the https-only metadata URI check
+		// rejects by default. This is the documented development escape
+		// hatch; production must leave it false.
+		"CLIENT_REGISTRATION_ALLOW_LOCALHOST=true",
 	})
 }
 

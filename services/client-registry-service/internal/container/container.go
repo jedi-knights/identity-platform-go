@@ -160,8 +160,11 @@ func clientServiceProvider(ctx context.Context, c *platform.Container) (*applica
 	if err != nil {
 		return nil, err
 	}
+	cfg := platform.MustResolve[*config.Config](ctx, c)
 	emitter := platform.MustResolve[audit.Emitter](ctx, c)
-	return application.NewClientService(repo).WithAudit(emitter, "client-registry-service"), nil
+	return application.NewClientService(repo).
+		WithAudit(emitter, "client-registry-service").
+		WithAllowLocalhost(cfg.Registration.AllowLocalhost), nil
 }
 
 func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.Handler, error) {

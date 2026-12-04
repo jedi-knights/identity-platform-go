@@ -47,6 +47,8 @@ The swap happens in `container.go`. Both implement `domain.ClientRepository`. Th
 
 Only `jwks_uri` (a URL) is supported — not an embedded `jwks` document. The RFC 7592 update endpoint does not currently change `jwks_uri` once set on a client; it is create-time only in this reference implementation.
 
+**`jwks_uri` is https-only on both write paths.** It is validated by `validateMetadataURIs` alongside `client_uri`/`logo_uri`/`tos_uri`/`policy_uri` on `POST /register`, and by `validateCreateJWKSURI` on `POST /clients`. `CLIENT_REGISTRATION_ALLOW_LOCALHOST` relaxes it to `http` on a loopback host for local development, the same way it relaxes the redirect-URI and metadata-URI checks. Unlike the display URIs beside it, this one is *fetched* by auth-server to verify a client's assertions, which makes it the most consequential URI in the registration request, not the least — it was missing from that loop until ADR-0032's prerequisite work. Note that this check alone is not the security control: auth-server guards the fetch itself (`adapters/outbound/clientfetch` — address screening at dial time, no redirects, capped body), because a registration-time scheme check cannot survive DNS changes or redirects and does not exist at all for a client identifier that was never registered.
+
 ---
 
 ## Relationship to auth-server

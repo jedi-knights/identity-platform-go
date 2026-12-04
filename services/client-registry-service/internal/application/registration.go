@@ -127,19 +127,8 @@ func (s *RegistrationService) Register(ctx context.Context, req domain.Registrat
 		return nil, err
 	}
 
-	for _, candidate := range []struct {
-		name, value string
-	}{
-		{"client_uri", req.ClientURI},
-		{"logo_uri", req.LogoURI},
-		{"tos_uri", req.TosURI},
-		{"policy_uri", req.PolicyURI},
-	} {
-		if candidate.value != "" {
-			if err := validateHTTPSURL(candidate.value, s.allowLocalhost); err != nil {
-				return nil, invalidClientMetadata(fmt.Sprintf("%s must use https scheme", candidate.name))
-			}
-		}
+	if err := validateMetadataURIs(req, s.allowLocalhost); err != nil {
+		return nil, err
 	}
 	if err := validateContacts(req.Contacts); err != nil {
 		return nil, err
@@ -558,9 +547,17 @@ func (s *RegistrationService) validateRequestContent(req domain.RegistrationRequ
 }
 
 // validateMetadataURIs enforces the https-only constraint on every
-// optional metadata URI (client_uri, logo_uri, tos_uri, policy_uri).
-// Extracted as a helper because the four-URI loop drove the parent
-// function past gocyclo's threshold.
+// optional metadata URI. Extracted as a helper because the loop drove the
+// parent function past gocyclo's threshold, and shared by the create and
+// update paths so one rule covers both.
+//
+// jwks_uri (RFC 7591 §2, ADR-0023's opt-in for JWT-bearer client
+// authentication) belongs in this list and was missing from it: unlike the
+// display URIs beside it, auth-server *fetches* jwks_uri to verify that
+// client's assertions, so an unchecked value is the most consequential of
+// the five, not the least. The fetch itself is independently guarded in
+// auth-server's clientfetch adapter; this check is the earlier, clearer
+// refusal, and it stops the value reaching storage at all.
 func validateMetadataURIs(req domain.RegistrationRequest, allowLocalhost bool) error {
 	for _, candidate := range []struct {
 		name, value string
@@ -569,6 +566,7 @@ func validateMetadataURIs(req domain.RegistrationRequest, allowLocalhost bool) e
 		{"logo_uri", req.LogoURI},
 		{"tos_uri", req.TosURI},
 		{"policy_uri", req.PolicyURI},
+		{"jwks_uri", req.JWKSURI},
 	} {
 		if candidate.value == "" {
 			continue

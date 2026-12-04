@@ -29,6 +29,11 @@ type ClientService struct {
 	repo       domain.ClientRepository
 	bcryptCost int
 
+	// allowLocalhost relaxes the jwks_uri scheme check for local
+	// development, mirroring RegistrationService. Defaults to false:
+	// the secure value is the one you get by not thinking about it.
+	allowLocalhost bool
+
 	emitter audit.Emitter
 	service string
 }
@@ -80,6 +85,17 @@ func (s *ClientService) WithAudit(emitter audit.Emitter, service string) *Client
 	return s
 }
 
+// WithAllowLocalhost relaxes the jwks_uri scheme check so a client's JWKS
+// endpoint can run on the same machine during development. Returns the
+// receiver for chained construction at the composition root, like WithAudit.
+//
+// Sourced from CLIENT_REGISTRATION_ALLOW_LOCALHOST — the same flag
+// RegistrationService uses, because the two endpoints write the same field.
+func (s *ClientService) WithAllowLocalhost(allow bool) *ClientService {
+	s.allowLocalhost = allow
+	return s
+}
+
 // validateCreateRequest checks that a CreateClientRequest contains the required fields.
 func validateCreateRequest(req domain.CreateClientRequest) error {
 	if req.Name == "" {
@@ -94,11 +110,32 @@ func validateCreateRequest(req domain.CreateClientRequest) error {
 	return nil
 }
 
+// validateCreateJWKSURI enforces the https-only rule on jwks_uri.
+//
+// jwks_uri is the one field on a create request that auth-server will later
+// *fetch* (RFC 7523 / ADR-0023), so it is checked here rather than written
+// straight to storage. POST /clients carries no authentication middleware of
+// its own, so "admin endpoint" is not a reason to trust the value. The fetch
+// is independently guarded in auth-server's clientfetch adapter; this is the
+// earlier, clearer refusal.
+func validateCreateJWKSURI(jwksURI string, allowLocalhost bool) error {
+	if jwksURI == "" {
+		return nil
+	}
+	if err := validateHTTPSURL(jwksURI, allowLocalhost); err != nil {
+		return apperrors.Wrap(apperrors.ErrCodeBadRequest, "jwks_uri must use https scheme", err)
+	}
+	return nil
+}
+
 // CreateClient registers a new OAuth client. It validates the request, generates
 // a cryptographically random client ID and secret, bcrypt-hashes the secret, and
 // persists the client. The plain-text secret is returned once and is not recoverable.
 func (s *ClientService) CreateClient(ctx context.Context, req domain.CreateClientRequest) (*domain.CreateClientResponse, error) {
 	if err := validateCreateRequest(req); err != nil {
+		return nil, err
+	}
+	if err := validateCreateJWKSURI(req.JWKSURI, s.allowLocalhost); err != nil {
 		return nil, err
 	}
 
