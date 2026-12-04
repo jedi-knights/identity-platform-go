@@ -282,6 +282,14 @@ func startAuthServer(ctx context.Context, clientRegistryURL string, extraEnv ...
 		"AUTH_CLIENT_REGISTRY_URL=" + clientRegistryURL,
 		"AUTH_LOGIN_UI_URL=http://127.0.0.1:1",
 		"AUTH_LOGIN_UI_SERVICE_TOKEN=" + loginUIServiceToken,
+		// Every JWKS endpoint this suite registers as a client's jwks_uri is
+		// an httptest.Server on 127.0.0.1 (see client_assertion_steps.go's
+		// startFakeJWKSServer), which the guarded client-supplied fetcher
+		// refuses by default. This is the documented development escape
+		// hatch, and it must never be set in production — a loopback-
+		// reachable jwks_uri is exactly the SSRF target the guard exists to
+		// block.
+		"AUTH_CLIENT_FETCH_ALLOW_LOCALHOST=true",
 	}, extraEnv...)
 	return support.StartService(ctx, "auth-server", bin, port, env)
 }
