@@ -44,8 +44,11 @@ Configuration is loaded via [Viper](https://github.com/spf13/viper) from a `conf
 | `log.format`          | `AUTH_LOG_FORMAT`         | `json`                     |
 | `log.environment`     | `AUTH_LOG_ENVIRONMENT`    | `development`              |
 | `jwt.plan_scope_claim_namespace` | `AUTH_JWT_PLAN_SCOPE_CLAIM_NAMESPACE` | *empty* (opt-in) |
+| `client_fetch.allow_localhost` | `AUTH_CLIENT_FETCH_ALLOW_LOCALHOST` | `false` |
 
 > **Important:** Change `jwt.signing_key` before deploying to production.
+
+> **Important:** Leave `client_fetch.allow_localhost` at `false` in production. Setting it true permits a URL a *client* registered — its RFC 7523 `jwks_uri` — to point at `127.0.0.1`, and with it anything else listening on the loopback. It exists so a client's JWKS endpoint can run on the same machine during development.
 
 ### Opt-in: plan_scope claim projection
 

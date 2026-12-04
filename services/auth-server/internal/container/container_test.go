@@ -2,12 +2,17 @@ package container_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jedi-knights/go-logging/pkg/logging"
 	platform "github.com/jedi-knights/go-platform/container"
 
 	inboundhttp "github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/inbound/http"
+	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/adapters/outbound/clientfetch"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/config"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/container"
 	"github.com/ocrosby/identity-platform-go/services/auth-server/internal/domain"
@@ -137,5 +142,61 @@ func TestNew_HS256Mode_SkipsKeySet(t *testing.T) {
 	}
 	if h := platform.MustResolve[*inboundhttp.Handler](ctx, c); h == nil {
 		t.Fatal("expected Handler under HS256 mode")
+	}
+}
+
+// TestClientSuppliedFetcher_RefusesLoopbackByDefault verifies the wiring, not
+// the policy: the guarded fetcher the container hands out must be the
+// production-shaped one when nothing is configured. The policy itself is
+// covered in the clientfetch package.
+func TestClientSuppliedFetcher_RefusesLoopbackByDefault(t *testing.T) {
+	// Arrange
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	c, err := container.New(ctx, minimalConfig(), testLogger(t))
+	if err != nil {
+		t.Fatalf("container.New: %v", err)
+	}
+	fetcher := platform.MustResolve[*clientfetch.Fetcher](ctx, c)
+
+	// Act
+	_, err = fetcher.Get(ctx, "https"+strings.TrimPrefix(srv.URL, "http"))
+
+	// Assert
+	if !errors.Is(err, clientfetch.ErrBlockedAddress) {
+		t.Fatalf("Get error = %v, want ErrBlockedAddress", err)
+	}
+}
+
+// TestClientSuppliedFetcher_AllowsLoopbackWhenConfigured pins the development
+// escape hatch: a client's JWKS endpoint running on the same machine is
+// reachable only when AUTH_CLIENT_FETCH_ALLOW_LOCALHOST says so.
+func TestClientSuppliedFetcher_AllowsLoopbackWhenConfigured(t *testing.T) {
+	// Arrange
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	cfg := minimalConfig()
+	cfg.ClientFetch.AllowLocalhost = true
+	ctx := context.Background()
+	c, err := container.New(ctx, cfg, testLogger(t))
+	if err != nil {
+		t.Fatalf("container.New: %v", err)
+	}
+	fetcher := platform.MustResolve[*clientfetch.Fetcher](ctx, c)
+
+	// Act
+	body, err := fetcher.Get(ctx, srv.URL)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if string(body) != `{"keys":[]}` {
+		t.Errorf("body = %q, want the served document", body)
 	}
 }

@@ -21,6 +21,7 @@ type Config struct {
 	DeviceAuthorization DeviceAuthorizationConfig        `mapstructure:"device_authorization"`
 	Log                 LogConfig                        `mapstructure:"log"`
 	ClientRegistry      ClientRegistryConfig             `mapstructure:"client_registry"`
+	ClientFetch         ClientFetchConfig                `mapstructure:"client_fetch"`
 	IdentityService     IdentityServiceConfig            `mapstructure:"identity_service"`
 	EntitlementsService EntitlementsServiceConfig        `mapstructure:"entitlements_service"`
 	Redis               RedisConfig                      `mapstructure:"redis"`
@@ -287,6 +288,26 @@ type IntrospectionConfig struct {
 	Secret string `mapstructure:"secret"` // AUTH_INTROSPECTION_SECRET
 }
 
+// ClientFetchConfig governs outbound requests to URLs a *client* chose
+// rather than an operator — today the RFC 7523 jwks_uri of ADR-0023, and
+// ADR-0032's Client ID Metadata Documents once those land. These fetches run
+// through a guarded client (https only, resolved addresses screened at dial
+// time, no redirects, capped body) that the shared outbound client
+// deliberately does not use: the shared one reaches sibling services at
+// cluster-internal addresses that are private by design.
+type ClientFetchConfig struct {
+	// AllowLocalhost permits http and loopback addresses for a
+	// client-supplied URL, so a client's JWKS endpoint can run on the same
+	// machine during development. Sourced from
+	// AUTH_CLIENT_FETCH_ALLOW_LOCALHOST; defaults to false.
+	//
+	// Leave it false in production. It is the one setting that re-opens
+	// 127.0.0.1 — and with it every service listening there — to a URL a
+	// stranger registered. Mirrors
+	// CLIENT_REGISTRATION_ALLOW_LOCALHOST in client-registry-service.
+	AllowLocalhost bool `mapstructure:"allow_localhost"`
+}
+
 type LogConfig struct {
 	Level       string `mapstructure:"level"`
 	Format      string `mapstructure:"format"`
@@ -367,6 +388,7 @@ func Load() (*Config, error) {
 	v.SetDefault("log.format", "json")
 	v.SetDefault("log.environment", "development")
 	v.SetDefault("client_registry.url", "")
+	v.SetDefault("client_fetch.allow_localhost", false) // AUTH_CLIENT_FETCH_ALLOW_LOCALHOST — never true in production
 	v.SetDefault("identity_service.url", "")
 	v.SetDefault("entitlements_service.url", "")
 	v.SetDefault("redis.url", "")
