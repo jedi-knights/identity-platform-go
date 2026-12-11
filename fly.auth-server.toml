@@ -42,6 +42,14 @@ kill_timeout   = "30s"
   # clients via that service's POST /clients endpoint.
   AUTH_DEV_SEED_CLIENTS    = "false"
   AUTH_CLIENT_REGISTRY_URL = "http://jk-client-registry-service.internal:8082"
+  # RFC 8707 resource allowlist (ADR-0030). Comma-separated absolute
+  # URIs; every `resource=` value on /oauth/token must appear here or
+  # the request returns 400 invalid_target. Not a secret — this is
+  # the list of resource servers this AS knows about, which is public
+  # by its nature (operators discover it from errors anyway). Keeping
+  # it in [env] (vs `fly secrets set`) makes additions reviewable in
+  # a PR instead of an opaque secrets-store rotation.
+  AUTH_RESOURCE_INDICATORS = "https://jk-holocron.internal"
   # AUTH_IDENTITY_SERVICE_URL and AUTH_ENTITLEMENTS_SERVICE_URL are
   # deliberately omitted here: Phase 1 deploys only auth-server +
   # client-registry-service + token-introspection-service, serving
