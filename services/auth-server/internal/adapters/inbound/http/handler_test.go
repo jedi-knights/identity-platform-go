@@ -538,6 +538,119 @@ func TestToken_CacheControlNoStore(t *testing.T) {
 	})
 }
 
+// --- RFC 8707 `resource` parameter wiring ---
+//
+// RFC 8707 §2 lets a client bind the issued token's audience to a
+// specific resource server by supplying a `resource` form parameter
+// at the token endpoint. The HTTP layer must parse every provided
+// value, reject any that is not an absolute URI without a fragment
+// (RFC 8707 §2) with `invalid_target`, and otherwise plumb the list
+// through to domain.GrantRequest.Resource. Audience stamping onto
+// the token itself is the strategy's job and lives in its own test.
+
+func TestToken_ResourceParam_SingleValue_PopulatesGrantRequestResource(t *testing.T) {
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+		"resource":      {"https://holocron-broker.example.com"},
+	})
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	if len(issuer.lastReq.Resource) != 1 || issuer.lastReq.Resource[0] != "https://holocron-broker.example.com" {
+		t.Errorf("Resource = %v, want [https://holocron-broker.example.com]", issuer.lastReq.Resource)
+	}
+}
+
+func TestToken_ResourceParam_MultipleValues_PreservesOrder(t *testing.T) {
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act — url.Values honors the order of repeated keys.
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+		"resource":      {"https://a.example.com", "https://b.example.com"},
+	})
+
+	// Assert
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	if len(issuer.lastReq.Resource) != 2 ||
+		issuer.lastReq.Resource[0] != "https://a.example.com" ||
+		issuer.lastReq.Resource[1] != "https://b.example.com" {
+		t.Errorf("Resource = %v, want [https://a.example.com https://b.example.com]", issuer.lastReq.Resource)
+	}
+}
+
+func TestToken_ResourceParam_Absent_LeavesGrantRequestResourceNil(t *testing.T) {
+	// Arrange
+	issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+	h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+	// Act
+	w := postForm(t, h.Token, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {"c1"},
+		"client_secret": {"s1"},
+	})
+
+	// Assert — absent parameter must not be mistaken for an empty-string value
+	// (that distinction matters downstream: nil means fall back to AUTH_JWT_AUDIENCE).
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+	}
+	if issuer.lastReq.Resource != nil {
+		t.Errorf("Resource = %v, want nil", issuer.lastReq.Resource)
+	}
+}
+
+func TestToken_ResourceParam_InvalidRejectedWithInvalidTarget(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{"relative uri", "/broker"},
+		{"no scheme", "holocron-broker.example.com"},
+		{"has fragment", "https://holocron-broker.example.com/#frag"},
+		{"empty value", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			issuer := &fakeIssuer{resp: &domain.GrantResponse{AccessToken: "tok.abc", TokenType: "Bearer", ExpiresIn: 3600}}
+			h := newTestHandler(t, issuer, &fakeIntrospector{}, &fakeRevoker{})
+
+			// Act
+			w := postForm(t, h.Token, url.Values{
+				"grant_type":    {"client_credentials"},
+				"client_id":     {"c1"},
+				"client_secret": {"s1"},
+				"resource":      {tt.value},
+			})
+
+			// Assert — RFC 8707 §2 error code.
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body: %s", w.Code, w.Body.String())
+			}
+			if !strings.Contains(w.Body.String(), "invalid_target") {
+				t.Errorf("expected invalid_target error, got body: %s", w.Body.String())
+			}
+		})
+	}
+}
+
 // --- Introspect endpoint ---
 
 func TestIntrospect_MissingToken_Returns200Inactive(t *testing.T) {

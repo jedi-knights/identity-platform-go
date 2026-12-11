@@ -93,10 +93,16 @@ func (m *mockRefreshTokenRepo) Delete(_ context.Context, raw string) error {
 	return nil
 }
 
-// mockTokenGen always returns a fixed token string.
-type mockTokenGen struct{}
+// mockTokenGen always returns a fixed token string and captures the
+// last domain.Token it was called with so tests can assert on fields
+// the strategy stamped onto it (e.g. Audience from RFC 8707
+// `resource`).
+type mockTokenGen struct {
+	lastToken *domain.Token
+}
 
-func (m *mockTokenGen) Generate(_ context.Context, _ *domain.Token) (string, error) {
+func (m *mockTokenGen) Generate(_ context.Context, token *domain.Token) (string, error) {
+	m.lastToken = token
 	return "mock-token-123", nil
 }
 
@@ -287,6 +293,127 @@ func TestClientCredentialsStrategy_Handle_ScopeNotAllowed(t *testing.T) {
 
 	if err == nil {
 		t.Fatal("expected error for disallowed scope")
+	}
+}
+
+// TestClientCredentialsStrategy_Handle_StampsResourceAsAudience pins
+// the RFC 8707 wiring: a non-empty GrantRequest.Resource must land as
+// the resulting domain.Token's Audience, so RS256TokenGenerator writes
+// it into the token's `aud` claim.
+func TestClientCredentialsStrategy_Handle_StampsResourceAsAudience(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshTokenRepo := newMockRefreshTokenRepo()
+	tokenGen := &mockTokenGen{}
+
+	auth.clients["my-client"] = newTestClient(
+		"my-client", "my-secret",
+		[]string{"produce:events"},
+		[]domain.GrantType{domain.GrantTypeClientCredentials},
+	)
+
+	strategy := application.NewClientCredentialsStrategy(auth, tokenRepo, refreshTokenRepo, tokenGen, nil, time.Hour, 7*24*time.Hour, nil)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"produce:events"},
+		Resource:     []string{"https://holocron-broker.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if tokenGen.lastToken == nil {
+		t.Fatal("tokenGen did not receive a domain.Token")
+	}
+	got := tokenGen.lastToken.Audience
+	if len(got) != 1 || got[0] != "https://holocron-broker.example.com" {
+		t.Errorf("token.Audience = %v, want [https://holocron-broker.example.com]", got)
+	}
+}
+
+// TestClientCredentialsStrategy_Handle_AbsentResource_LeavesAudienceNil
+// pins the fallback contract: when the client omits `resource`,
+// strategy must NOT stuff an empty slice into token.Audience — the
+// RS256TokenGenerator's deployment-wide AUTH_JWT_AUDIENCE fallback
+// only kicks in when token.Audience is nil / empty.
+func TestClientCredentialsStrategy_Handle_AbsentResource_LeavesAudienceNil(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshTokenRepo := newMockRefreshTokenRepo()
+	tokenGen := &mockTokenGen{}
+
+	auth.clients["my-client"] = newTestClient(
+		"my-client", "my-secret",
+		[]string{"read"},
+		[]domain.GrantType{domain.GrantTypeClientCredentials},
+	)
+
+	strategy := application.NewClientCredentialsStrategy(auth, tokenRepo, refreshTokenRepo, tokenGen, nil, time.Hour, 7*24*time.Hour, nil)
+
+	// Act — no Resource field set.
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if tokenGen.lastToken == nil {
+		t.Fatal("tokenGen did not receive a domain.Token")
+	}
+	if len(tokenGen.lastToken.Audience) != 0 {
+		t.Errorf("token.Audience = %v, want empty/nil (lets deployment default apply)", tokenGen.lastToken.Audience)
+	}
+}
+
+// TestClientCredentialsStrategy_Handle_MultipleResources_AllStamped
+// pins that every resource value plumbs through — RFC 8707 §2 permits
+// the parameter to repeat and the resulting `aud` is the full list.
+func TestClientCredentialsStrategy_Handle_MultipleResources_AllStamped(t *testing.T) {
+	// Arrange
+	auth := newMockClientAuthenticator()
+	tokenRepo := newMockTokenRepo()
+	refreshTokenRepo := newMockRefreshTokenRepo()
+	tokenGen := &mockTokenGen{}
+
+	auth.clients["my-client"] = newTestClient(
+		"my-client", "my-secret",
+		[]string{"read"},
+		[]domain.GrantType{domain.GrantTypeClientCredentials},
+	)
+
+	strategy := application.NewClientCredentialsStrategy(auth, tokenRepo, refreshTokenRepo, tokenGen, nil, time.Hour, 7*24*time.Hour, nil)
+
+	// Act
+	_, err := strategy.Handle(context.Background(), domain.GrantRequest{
+		GrantType:    domain.GrantTypeClientCredentials,
+		ClientID:     "my-client",
+		ClientSecret: "my-secret",
+		Scopes:       []string{"read"},
+		Resource:     []string{"https://a.example.com", "https://b.example.com"},
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if tokenGen.lastToken == nil {
+		t.Fatal("tokenGen did not receive a domain.Token")
+	}
+	got := tokenGen.lastToken.Audience
+	if len(got) != 2 || got[0] != "https://a.example.com" || got[1] != "https://b.example.com" {
+		t.Errorf("token.Audience = %v, want [https://a.example.com https://b.example.com]", got)
 	}
 }
 

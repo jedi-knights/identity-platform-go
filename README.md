@@ -71,6 +71,7 @@ That one request bought you:
 ## Features
 
 - OAuth 2.0 grants: `client_credentials`, `refresh_token`, `authorization_code` with mandatory PKCE, device authorization, token exchange, JWT-bearer and SAML-bearer assertions.
+- RFC 8707 `resource` parameter on `client_credentials` — callers bind the issued token's `aud` to a specific resource server (see [ADR-0030](docs/adr/0030-resource-indicators-rfc-8707.md)).
 - OpenID Connect Core: ID tokens, `/userinfo`, discovery metadata, and JWKS.
 - Token introspection, revocation, DPoP proof of possession, pushed authorization requests and rich authorization requests.
 - A sign-in UI with sign-up, email verification, password reset (delivered by SMTP), device approval and billing screens.

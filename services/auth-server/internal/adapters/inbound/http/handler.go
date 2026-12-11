@@ -276,6 +276,16 @@ func parseGrantRequest(w http.ResponseWriter, r *http.Request, logger logging.Lo
 		return domain.GrantRequest{}, false
 	}
 
+	// RFC 8707 §2 — the optional `resource` form parameter (may
+	// repeat) binds the issued access token's `aud` to a specific
+	// resource server. Absent keeps the existing behavior (nil →
+	// the strategy falls back to AUTH_JWT_AUDIENCE); any invalid
+	// value fails fast with `invalid_target` before a grant runs.
+	resource, ok := parseResourceParam(w, r, logger)
+	if !ok {
+		return domain.GrantRequest{}, false
+	}
+
 	return domain.GrantRequest{
 		GrantType:    grantType,
 		ClientID:     clientID,
@@ -308,7 +318,52 @@ func parseGrantRequest(w http.ResponseWriter, r *http.Request, logger logging.Lo
 		ClientAssertion:     r.FormValue("client_assertion"),
 		ClientAssertionType: r.FormValue("client_assertion_type"),
 		SAMLAssertion:       samlAssertion,
+		Resource:            resource,
 	}, true
+}
+
+// parseResourceParam reads every `resource` form value, validates each
+// per RFC 8707 §2 (absolute URI, no fragment), and returns the slice
+// or writes an `invalid_target` error response.
+//
+// Empty-string values are rejected to prevent confusion with the
+// "parameter absent" case — downstream code treats a nil slice as
+// "fall back to the deployment default", which is not what an operator
+// sending resource= intends.
+func parseResourceParam(w http.ResponseWriter, r *http.Request, logger logging.Logger) ([]string, bool) {
+	values := r.Form["resource"]
+	if len(values) == 0 {
+		return nil, true
+	}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if msg := validateResourceURI(v); msg != "" {
+			writeOAuthError(w, logger, "invalid_target", msg, http.StatusBadRequest)
+			return nil, false
+		}
+		out = append(out, v)
+	}
+	return out, true
+}
+
+// validateResourceURI returns an empty string when v satisfies
+// RFC 8707 §2 (non-empty, absolute URI, no fragment) and a
+// client-facing reason otherwise.
+func validateResourceURI(v string) string {
+	if v == "" {
+		return "resource must not be empty"
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		return "resource is not a valid URI"
+	}
+	if !u.IsAbs() {
+		return "resource must be an absolute URI"
+	}
+	if u.Fragment != "" || strings.Contains(v, "#") {
+		return "resource must not contain a fragment component"
+	}
+	return ""
 }
 
 // decodeSAMLAssertion base64url-decodes the assertion form parameter per

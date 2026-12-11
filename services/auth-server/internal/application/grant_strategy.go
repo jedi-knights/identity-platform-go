@@ -301,8 +301,10 @@ func (s *ClientCredentialsStrategy) issueRefreshToken(ctx context.Context, clien
 
 // issueAccessToken generates a token ID, builds the domain.Token, signs it as a JWT,
 // and persists it. Extracted from Handle to keep Handle's cyclomatic complexity
-// within bounds.
-func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string) (string, error) {
+// within bounds. resource (RFC 8707 §2) becomes the token's Audience when
+// non-empty; nil preserves the generator's "fall back to the deployment-wide
+// AUTH_JWT_AUDIENCE" invariant.
+func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client *domain.Client, scopes, roles, permissions []string, now time.Time, authzDetails []domain.AuthorizationDetail, dpopJKT string, resource []string) (string, error) {
 	tokenID, err := generateID()
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInternal, "generating token id", err)
@@ -321,6 +323,7 @@ func (s *ClientCredentialsStrategy) issueAccessToken(ctx context.Context, client
 		ExpiresAt:            now.Add(s.ttl),
 		IssuedAt:             now,
 		TokenType:            dpopTokenType(dpopJKT),
+		Audience:             resource,
 	}
 	raw, err := s.tokenGen.Generate(ctx, token)
 	if err != nil {
@@ -355,7 +358,7 @@ func (s *ClientCredentialsStrategy) Handle(ctx context.Context, req domain.Grant
 	}
 
 	now := time.Now()
-	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, now, req.AuthorizationDetails, req.DPoPJKT)
+	raw, err := s.issueAccessToken(ctx, client, scopes, roles, permissions, now, req.AuthorizationDetails, req.DPoPJKT, req.Resource)
 	if err != nil {
 		return nil, err
 	}

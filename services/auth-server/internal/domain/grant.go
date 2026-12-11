@@ -95,6 +95,26 @@ type GrantRequest struct {
 	// onto the resulting domain.Token unchanged.
 	AuthorizationDetails []AuthorizationDetail
 
+	// Resource is the RFC 8707 §2 `resource` form parameter(s),
+	// populated by the HTTP layer. Each entry is a validated
+	// absolute URI without fragment; multiple values are allowed
+	// and arrive in the order the client sent them. Consumed by
+	// grant strategies that mint access tokens for a specific
+	// resource server (today: client_credentials). The resulting
+	// token's `aud` claim is set to this list — RFC 8707 §2 maps
+	// resource → audience directly. Nil when the caller omitted
+	// the parameter; the strategy then falls back to the
+	// deployment-wide AUTH_JWT_AUDIENCE.
+	//
+	// Semantically distinct from the Audience field above:
+	// Audience is the RFC 8693 token-exchange audience param;
+	// Resource is the RFC 8707 resource param available to every
+	// token-issuing grant. The two carry the same information on
+	// the wire for token-exchange but are populated from different
+	// form keys, so keeping them separate avoids an ambiguous
+	// policy if a client ever supplies both.
+	Resource []string
+
 	// DPoPJKT is the RFC 7638 thumbprint of the client's DPoP proof key
 	// (ADR-0025), populated by the HTTP layer only when the caller
 	// presented a valid `DPoP` header at the token endpoint. Empty for
