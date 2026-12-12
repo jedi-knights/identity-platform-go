@@ -10,13 +10,35 @@
 # cannot read it back from the server.
 #
 # Usage:
-#   scripts/register-oauth-client.sh <name> <resource-uri> <scope>[,<scope>...]
-#
-# Example — register the holocron-broker client:
 #   scripts/register-oauth-client.sh \
-#     "Holocron Broker" \
-#     "https://holocron-broker.fly.internal" \
-#     "produce:events,consume:orders"
+#     --name <name> \
+#     --resource <resource-uri> \
+#     --scopes <scope>[,<scope>...] \
+#     [--grant-types <type>[,<type>...]] \
+#     [--redirect-uris <uri>[,<uri>...]]
+#
+# Positional-arg shorthand (backwards-compatible with earlier callers):
+#   scripts/register-oauth-client.sh <name> <resource-uri> <scopes-csv>
+#
+# Defaults:
+#   --grant-types    client_credentials
+#   --redirect-uris  (empty)
+#
+# Examples:
+#
+#   # Machine-to-machine client (default grant type):
+#   scripts/register-oauth-client.sh \
+#     --name "Holocron Broker" \
+#     --resource "https://jk-holocron.internal" \
+#     --scopes "produce:events,consume:orders"
+#
+#   # Authorization-code client for a sign-in flow:
+#   scripts/register-oauth-client.sh \
+#     --name "Holocron UI (sign-in)" \
+#     --resource "https://jk-holocron.internal" \
+#     --scopes "admin:*,openid" \
+#     --grant-types "authorization_code" \
+#     --redirect-uris "https://jk-api-gateway.fly.dev/holocron/auth/callback"
 #
 # On success prints CLIENT_ID / CLIENT_SECRET on stdout (pipeable into a
 # secrets store) and operator guidance on stderr.
@@ -25,12 +47,60 @@
 
 set -euo pipefail
 
-name="${1:?missing <name> arg (e.g. 'Holocron Broker')}"
-resource_uri="${2:?missing <resource-uri> arg (absolute URI, no fragment, per RFC 8707 §2)}"
-scopes_csv="${3:?missing <scope-csv> arg (e.g. 'produce:events,consume:orders')}"
+name=""
+resource_uri=""
+scopes_csv=""
+grant_types_csv="client_credentials"
+redirect_uris_csv=""
+
+# ---- argument parsing -----------------------------------------------
+# Accept both --long=value and --long value shapes, plus a
+# three-positional shorthand for the historical call sites.
+
+positional=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --name)             name="$2"; shift 2 ;;
+    --name=*)           name="${1#*=}"; shift ;;
+    --resource)         resource_uri="$2"; shift 2 ;;
+    --resource=*)       resource_uri="${1#*=}"; shift ;;
+    --scopes)           scopes_csv="$2"; shift 2 ;;
+    --scopes=*)         scopes_csv="${1#*=}"; shift ;;
+    --grant-types)      grant_types_csv="$2"; shift 2 ;;
+    --grant-types=*)    grant_types_csv="${1#*=}"; shift ;;
+    --redirect-uris)    redirect_uris_csv="$2"; shift 2 ;;
+    --redirect-uris=*)  redirect_uris_csv="${1#*=}"; shift ;;
+    --help|-h)
+      sed -n '2,/^set -euo/p' "$0" | sed '$d'
+      exit 0 ;;
+    --*)
+      echo "error: unknown flag: $1" >&2
+      exit 2 ;;
+    *)
+      positional+=("$1"); shift ;;
+  esac
+done
+
+# Positional shorthand: name, resource, scopes — populate only fields
+# the caller hasn't already set via a flag.
+if [[ ${#positional[@]} -ge 1 && -z "$name" ]]; then
+  name="${positional[0]}"
+fi
+if [[ ${#positional[@]} -ge 2 && -z "$resource_uri" ]]; then
+  resource_uri="${positional[1]}"
+fi
+if [[ ${#positional[@]} -ge 3 && -z "$scopes_csv" ]]; then
+  scopes_csv="${positional[2]}"
+fi
+
+: "${name:?missing --name (e.g. 'Holocron Broker')}"
+: "${resource_uri:?missing --resource (absolute URI, no fragment, per RFC 8707 §2)}"
+: "${scopes_csv:?missing --scopes (e.g. 'produce:events,consume:orders')}"
 
 app="jk-client-registry-service"
 port="8082"
+
+# ---- input validation -----------------------------------------------
 
 # Guard against the fragment-on-resource-URI gotcha early — the caller
 # will see the same rejection from auth-server at token-exchange time,
@@ -44,8 +114,32 @@ if [[ "$resource_uri" != *"://"* ]]; then
   exit 2
 fi
 
-# Convert the CSV scope list into a JSON array.
+# RFC 6749 §3.1.2 — redirect_uri must be absolute and must not contain a
+# fragment. Same guards as the resource URI; this is the public attack
+# surface for authorization-code flows and the same shape of error.
+if [[ -n "$redirect_uris_csv" ]]; then
+  IFS=',' read -r -a redirect_uris_arr <<<"$redirect_uris_csv"
+  for uri in "${redirect_uris_arr[@]}"; do
+    if [[ "$uri" != *"://"* ]]; then
+      echo "error: redirect URI must be absolute (include a scheme): $uri" >&2
+      exit 2
+    fi
+    if [[ "$uri" == *"#"* ]]; then
+      echo "error: redirect URI must not contain a fragment (RFC 6749 §3.1.2): $uri" >&2
+      exit 2
+    fi
+  done
+fi
+
+# ---- payload construction -------------------------------------------
+
 scopes_json=$(printf '%s' "$scopes_csv" | jq -R 'split(",")')
+grant_types_json=$(printf '%s' "$grant_types_csv" | jq -R 'split(",")')
+if [[ -n "$redirect_uris_csv" ]]; then
+  redirect_uris_json=$(printf '%s' "$redirect_uris_csv" | jq -R 'split(",")')
+else
+  redirect_uris_json="[]"
+fi
 
 payload=$(cat <<EOF
 {
@@ -53,21 +147,19 @@ payload=$(cat <<EOF
   "client_type": "confidential",
   "actor_type": "service",
   "scopes": $scopes_json,
-  "redirect_uris": [],
-  "grant_types": ["client_credentials"]
+  "redirect_uris": $redirect_uris_json,
+  "grant_types": $grant_types_json
 }
 EOF
 )
 
-# Start a local proxy to the private 6PN service. Trap ensures the
-# proxy dies with the script.
+# ---- fly proxy + POST -----------------------------------------------
+
 echo "Starting fly proxy ${port}:${port} to ${app}..." >&2
 fly proxy "${port}:${port}" -a "$app" >/dev/null 2>&1 &
 proxy_pid=$!
 trap 'kill "$proxy_pid" 2>/dev/null || true' EXIT
 
-# Wait up to 10s for the proxy to accept connections; /health is a
-# cheap, always-on probe.
 for _ in {1..20}; do
   if curl -s --max-time 1 "http://localhost:${port}/health" >/dev/null 2>&1; then
     break
@@ -94,37 +186,19 @@ if [[ -z "$client_id" || -z "$client_secret" ]]; then
   exit 4
 fi
 
-# stdout — pipeable.
 echo "CLIENT_ID=${client_id}"
 echo "CLIENT_SECRET=${client_secret}"
 
-# stderr — operator guidance.
 cat >&2 <<EOF
 
 Registered client "${name}" (client_id ${client_id}).
+  grant_types:   ${grant_types_csv}
+  scopes:        ${scopes_csv}
+  redirect_uris: ${redirect_uris_csv:-(none)}
 
 The token-issuing deployment stamps iss="identity-platform" (from
 AUTH_JWT_ISSUER on jk-auth-server). RFC 8707's resource parameter
 becomes the token's aud claim per ADR-0030.
-
-Resource-server (holocron) side — set these when you deploy jk-holocron:
-  fly secrets set \\
-    HOLOCRON_AUTH_JWKS_URL="https://jk-auth-server.fly.dev/.well-known/jwks.json" \\
-    HOLOCRON_AUTH_EXPECTED_ISSUER="identity-platform" \\
-    HOLOCRON_AUTH_EXPECTED_AUDIENCE="${resource_uri}" \\
-    -a jk-holocron
-
-If jk-holocron lives in the same Fly org, the JWKS URL can use 6PN:
-  http://jk-auth-server.internal:8080/.well-known/jwks.json
-
-Client side (whoever fetches tokens for the broker) — stash the secret,
-then fetch a token like:
-  curl -s -X POST https://jk-auth-server.fly.dev/oauth/token \\
-    -d grant_type=client_credentials \\
-    -d client_id=${client_id} \\
-    --data-urlencode "client_secret=\$BROKER_OAUTH_SECRET" \\
-    --data-urlencode "resource=${resource_uri}" \\
-    --data-urlencode "scope=${scopes_csv//,/ }"
 
 The registry is Postgres-backed, so this registration persists across
 jk-client-registry-service redeploys. CLIENT_SECRET is only returned
