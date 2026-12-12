@@ -91,4 +91,4 @@ Feature: Login-Challenge Handoff
     And the login_challenge is captured from the redirect
     When the user signs in through login-ui with email "handoff-badpw@example.com" and password "wrong-password"
     Then the response status is 200
-    And the response body contains "invalid email or password"
+    And the response body contains "Invalid email or password."
