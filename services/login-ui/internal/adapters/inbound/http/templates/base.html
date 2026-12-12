@@ -184,8 +184,7 @@
       color: var(--fg);
     }
     .foot {
-      display: flex;
-      justify-content: center;
+      text-align: center;
       font-size: 12px;
       color: var(--fg-faint);
     }
@@ -211,7 +210,7 @@
         {{block "content" .}}{{end}}
       </section>
     </main>
-    <footer class="foot">{{block "foot" .}}{{end}}</footer>
+    <footer class="foot">{{block "foot" .}}Trouble signing in? <a href="https://github.com/jedi-knights/identity-platform-go/issues">Open an issue</a>.{{end}}</footer>
   </div>
 </body>
 </html>

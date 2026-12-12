@@ -398,7 +398,7 @@ func (h *Handler) SignInPost(w http.ResponseWriter, r *http.Request) {
 	email := r.PostForm.Get("email")
 	password := r.PostForm.Get("password")
 	if loginChallenge == "" || email == "" || password == "" {
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "email, password and login_challenge are required"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Email and password are required."})
 		return
 	}
 	subject, err := h.userAuth.VerifyCredentials(r.Context(), email, password)
