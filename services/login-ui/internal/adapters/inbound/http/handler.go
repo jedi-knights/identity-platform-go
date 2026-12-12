@@ -24,10 +24,15 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-// signInTemplate is parsed once at package init so each request renders
-// without re-parsing. Failing at init keeps a malformed template from
-// reaching production silently.
-var signInTemplate = template.Must(template.ParseFS(templateFS, "templates/sign-in.html"))
+// Auth-surface templates (sign-in, sign-up, forgot-password, reset-password)
+// share base.html as their outer shell; each page defines its own
+// "content" block that base.html renders into. Execute the shared
+// "base" template by name so the top-level is unambiguous regardless of
+// the order files land in the parse call.
+//
+// plans and accounts stay stand-alone because they live behind sign-in
+// and will get their own visual pass separately.
+var signInTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/sign-in.html"))
 
 // plansTemplate renders the post-signin plan-selection page (ADR-0019).
 // Parsed once at init for the same reason as signInTemplate.
@@ -36,9 +41,8 @@ var plansTemplate = template.Must(template.ParseFS(templateFS, "templates/plans.
 // accountsTemplate renders the E7-S3d account switcher.
 var accountsTemplate = template.Must(template.ParseFS(templateFS, "templates/accounts.html"))
 
-// signUpTemplate renders the E5-S1 post-signup entry-point form. Parsed
-// once at init for the same reason as its siblings.
-var signUpTemplate = template.Must(template.ParseFS(templateFS, "templates/sign-up.html"))
+// signUpTemplate renders the E5-S1 post-signup entry-point form.
+var signUpTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/sign-up.html"))
 
 // Handler bundles every HTTP handler login-ui owns. When userAuth and
 // codeIssuer are nil the sign-in routes return 503 — letting /health remain
@@ -420,7 +424,7 @@ func (h *Handler) renderSignIn(w http.ResponseWriter, view signInView) {
 	view.ForgotPasswordEnabled = h.passwordReset != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := signInTemplate.Execute(w, view); err != nil {
+	if err := signInTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("sign-in: template execution failed", "error", err)
 	}
 }

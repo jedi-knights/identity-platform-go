@@ -11,11 +11,13 @@ import (
 	"github.com/jedi-knights/go-platform/apperrors"
 )
 
-// forgotPasswordTemplate and resetPasswordTemplate are parsed once at init,
-// like their siblings, so a malformed template fails at startup.
+// forgotPasswordTemplate and resetPasswordTemplate parse base.html alongside
+// their page template so every auth surface shares one shell. Each page
+// defines a "content" block that base.html renders into; execute the
+// shared "base" template by name to keep the top-level explicit.
 var (
-	forgotPasswordTemplate = template.Must(template.ParseFS(templateFS, "templates/forgot-password.html"))
-	resetPasswordTemplate  = template.Must(template.ParseFS(templateFS, "templates/reset-password.html"))
+	forgotPasswordTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/forgot-password.html"))
+	resetPasswordTemplate  = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/reset-password.html"))
 )
 
 // forgotPasswordView is the data the forgot-password template renders.
@@ -227,7 +229,7 @@ func (h *Handler) renderForgotPassword(w http.ResponseWriter, status int, view f
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := forgotPasswordTemplate.Execute(w, view); err != nil {
+	if err := forgotPasswordTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("forgot-password: template execution failed", "error", err)
 	}
 }
@@ -239,7 +241,7 @@ func (h *Handler) renderResetPassword(w http.ResponseWriter, status int, view re
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
-	if err := resetPasswordTemplate.Execute(w, view); err != nil {
+	if err := resetPasswordTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("reset-password: template execution failed", "error", err)
 	}
 }

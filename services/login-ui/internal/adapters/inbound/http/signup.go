@@ -163,7 +163,7 @@ func (h *Handler) signUpWired(w http.ResponseWriter) bool {
 func (h *Handler) renderSignUp(w http.ResponseWriter, view signUpView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := signUpTemplate.Execute(w, view); err != nil {
+	if err := signUpTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("sign-up: template execution failed", "error", err)
 	}
 }
