@@ -3,11 +3,11 @@
 # by POSTing to its 6PN-private admin endpoint over a local fly proxy.
 #
 # The admin endpoint (POST /clients, routes.go line 29) has no auth
-# middleware — the 6PN boundary is the auth boundary. The registry runs
-# an in-memory store in the current Fly deployment (ADR-0004, Phase 1),
-# so this registration is lost on redeploy; save the returned secret
-# somewhere durable and re-register after each redeploy until the
-# service is promoted to the Postgres backend.
+# middleware — the 6PN boundary is the auth boundary. The registry is
+# Postgres-backed (ADR-0004; CLIENT_LOG_ENVIRONMENT = "production" in
+# fly.client-registry-service.toml), so registrations persist across
+# redeploys. Save the returned CLIENT_SECRET somewhere durable — you
+# cannot read it back from the server.
 #
 # Usage:
 #   scripts/register-oauth-client.sh <name> <resource-uri> <scope>[,<scope>...]
@@ -126,8 +126,8 @@ then fetch a token like:
     --data-urlencode "resource=${resource_uri}" \\
     --data-urlencode "scope=${scopes_csv//,/ }"
 
-NON-DURABILITY: jk-client-registry-service runs an in-memory store
-(ADR-0004, Phase 1). This registration will be lost the next time that
-app redeploys. Store CLIENT_SECRET somewhere durable and re-run this
-script after any redeploy until the registry is promoted to Postgres.
+The registry is Postgres-backed, so this registration persists across
+jk-client-registry-service redeploys. CLIENT_SECRET is only returned
+once — the server cannot show it again. Stash it somewhere durable
+(1Password, Fly secrets) before closing this terminal.
 EOF
