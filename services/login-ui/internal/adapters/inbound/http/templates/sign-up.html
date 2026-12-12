@@ -16,7 +16,8 @@
   </div>
   <div class="field">
     <label for="password">Password</label>
-    <input id="password" type="password" name="password" required autocomplete="new-password" data-testid="password">
+    <input id="password" type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint" data-testid="password">
+    <small id="password-hint" class="hint">At least 8 characters.</small>
   </div>
   <button type="submit" data-testid="submit" class="primary">Create account</button>
 </form>
