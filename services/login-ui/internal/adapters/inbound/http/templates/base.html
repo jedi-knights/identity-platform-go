@@ -1,0 +1,226 @@
+{{define "base"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2338bdf8'/%3E%3C/svg%3E">
+  <title>{{block "title" .}}Identity Platform{{end}} · Identity Platform</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #020617;
+      --surface: #0b1220;
+      --surface-sunk: #060b17;
+      --line: #1e293b;
+      --line-strong: #334155;
+      --fg: #e2e8f0;
+      --fg-dim: #94a3b8;
+      --fg-faint: #64748b;
+      --accent: #38bdf8;
+      --accent-strong: #0ea5e9;
+      --accent-ink: #0c1420;
+      --danger-bg: #1a0a0d;
+      --danger-line: #450a0a;
+      --danger-fg: #fca5a5;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    ::selection { background: rgba(56, 189, 248, 0.35); color: #f8fafc; }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+    .page {
+      min-height: 100%;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      padding: 24px 20px;
+      gap: 24px;
+    }
+    .masthead {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .wordmark {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--fg);
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: 0.01em;
+    }
+    .wordmark::before {
+      content: "";
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      background: var(--accent);
+    }
+    .shell {
+      display: grid;
+      place-items: center;
+      padding: 16px 0 32px;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 32px;
+    }
+    .card > :first-child { margin-top: 0; }
+    .card > :last-child { margin-bottom: 0; }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #f1f5f9;
+    }
+    .lede {
+      margin: 0 0 24px;
+      font-size: 14px;
+      color: var(--fg-dim);
+    }
+    .form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field > label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-dim);
+      letter-spacing: 0.005em;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--fg-dim);
+      line-height: 1.4;
+    }
+    input[type="text"],
+    input[type="email"],
+    input[type="password"] {
+      width: 100%;
+      font: inherit;
+      color: var(--fg);
+      background: var(--surface-sunk);
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+      padding: 10px 12px;
+      caret-color: var(--accent);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+    input[type="text"]:hover,
+    input[type="email"]:hover,
+    input[type="password"]:hover { border-color: #475569; }
+    input[type="text"]:focus,
+    input[type="email"]:focus,
+    input[type="password"]:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+    }
+    input:autofill, input:-webkit-autofill {
+      -webkit-text-fill-color: var(--fg);
+      -webkit-box-shadow: 0 0 0 1000px var(--surface-sunk) inset;
+      caret-color: var(--accent);
+    }
+    .primary {
+      width: 100%;
+      margin-top: 4px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      padding: 10px 14px;
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    .primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+    .primary:active { transform: translateY(1px); }
+    .primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .error {
+      margin: 0 0 20px;
+      padding: 10px 12px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-line);
+      border-radius: 6px;
+      color: var(--danger-fg);
+      font-size: 13px;
+    }
+    .error a { color: inherit; text-decoration: underline; }
+    .links {
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--fg-dim);
+    }
+    .links p { margin: 0; }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:visited { color: var(--accent); }
+    a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .primary:active { transform: none; }
+    }
+    .notice {
+      margin: 0;
+      font-size: 14px;
+      color: var(--fg);
+    }
+    .foot {
+      text-align: center;
+      font-size: 12px;
+      color: var(--fg-faint);
+    }
+    .foot a { color: var(--fg-dim); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+    .foot a:hover { color: var(--fg); text-decoration-color: var(--fg-faint); }
+    @media (max-width: 420px) {
+      .card { padding: 24px; border-radius: 8px; }
+      .page { padding: 16px 12px; }
+    }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 2px solid var(--bg); }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  </style>
+  {{block "head" .}}{{end}}
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <span class="wordmark">Identity Platform</span>
+    </header>
+    <main class="shell">
+      <section class="card">
+        {{block "content" .}}{{end}}
+      </section>
+    </main>
+    <footer class="foot">{{block "foot" .}}Trouble signing in? <a href="https://github.com/jedi-knights/identity-platform-go/issues">Open an issue</a>.{{end}}</footer>
+  </div>
+</body>
+</html>
+{{end}}

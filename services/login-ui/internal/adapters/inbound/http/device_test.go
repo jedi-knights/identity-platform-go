@@ -151,7 +151,7 @@ func TestDevicePost_BadCredentials_RendersFormWithError(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "invalid email or password") {
+	if !strings.Contains(w.Body.String(), "Invalid email or password.") {
 		t.Errorf("body does not show credential error: %s", w.Body.String())
 	}
 }

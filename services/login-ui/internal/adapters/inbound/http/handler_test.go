@@ -263,7 +263,7 @@ func TestSignInPost_BadCredentials_RendersFormWithError(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (form re-render)", w.Code)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, "invalid email or password") {
+	if !strings.Contains(body, "Invalid email or password.") {
 		t.Errorf("error message missing; body = %q", body)
 	}
 	if !strings.Contains(body, `value="ch-1"`) {
@@ -314,7 +314,7 @@ func TestSignInPost_IssueCodeFails_RendersGenericError(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (form re-render)", w.Code)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, "could not complete sign-in") {
+	if !strings.Contains(body, "Could not complete sign-in.") {
 		t.Errorf("generic error missing; body = %q", body)
 	}
 }
@@ -472,7 +472,7 @@ func TestSignInPost_AuditFailureDegradesGracefully(t *testing.T) {
 	if w.Code == http.StatusFound {
 		t.Errorf("expected no redirect when audit emit fails, got 302")
 	}
-	if !strings.Contains(w.Body.String(), "could not complete sign-in") {
+	if !strings.Contains(w.Body.String(), "Could not complete sign-in.") {
 		t.Errorf("expected generic error in body, got: %s", w.Body.String())
 	}
 }

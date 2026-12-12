@@ -1,21 +1,27 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Sign up</title>
-</head>
-<body>
-  <h1>Sign up</h1>
-  <p>Create your account. You'll pick a plan on the next screen.</p>
-  {{if .Error}}<p role="alert" data-testid="error">{{.Error}}</p>{{end}}
-  <form method="POST" action="/sign-up" data-testid="sign-up-form">
-    <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
-    <input type="hidden" name="login_challenge" value="{{.LoginChallenge}}">
-    <label>Name <input type="text" name="name" required autocomplete="name" value="{{.Name}}" data-testid="name"></label>
-    <label>Email <input type="email" name="email" required autocomplete="email" value="{{.Email}}" data-testid="email"></label>
-    <label>Password <input type="password" name="password" required autocomplete="new-password" data-testid="password"></label>
-    <button type="submit" data-testid="submit">Create account</button>
-  </form>
+{{define "title"}}Create account{{end}}
+{{define "content"}}
+<h1>Create your account</h1>
+<p class="lede">You'll pick a plan on the next screen.</p>
+{{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
+<form method="POST" action="/sign-up" data-testid="sign-up-form" class="form">
+  <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
+  <input type="hidden" name="login_challenge" value="{{.LoginChallenge}}">
+  <div class="field">
+    <label for="name">Name</label>
+    <input id="name" type="text" name="name" required autocomplete="name" value="{{.Name}}" data-testid="name">
+  </div>
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" type="email" name="email" required autocomplete="email" value="{{.Email}}" data-testid="email">
+  </div>
+  <div class="field">
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint" data-testid="password">
+    <small id="password-hint" class="hint">At least 8 characters.</small>
+  </div>
+  <button type="submit" data-testid="submit" class="primary">Create account</button>
+</form>
+<div class="links">
   <p>Already have an account? <a href="/sign-in" data-testid="link-signin">Sign in</a>.</p>
-</body>
-</html>
+</div>
+{{end}}

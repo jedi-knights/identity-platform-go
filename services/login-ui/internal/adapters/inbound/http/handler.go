@@ -24,10 +24,15 @@ import (
 //go:embed templates/*.html
 var templateFS embed.FS
 
-// signInTemplate is parsed once at package init so each request renders
-// without re-parsing. Failing at init keeps a malformed template from
-// reaching production silently.
-var signInTemplate = template.Must(template.ParseFS(templateFS, "templates/sign-in.html"))
+// Auth-surface templates (sign-in, sign-up, forgot-password, reset-password)
+// share base.html as their outer shell; each page defines its own
+// "content" block that base.html renders into. Execute the shared
+// "base" template by name so the top-level is unambiguous regardless of
+// the order files land in the parse call.
+//
+// plans and accounts stay stand-alone because they live behind sign-in
+// and will get their own visual pass separately.
+var signInTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/sign-in.html"))
 
 // plansTemplate renders the post-signin plan-selection page (ADR-0019).
 // Parsed once at init for the same reason as signInTemplate.
@@ -36,9 +41,8 @@ var plansTemplate = template.Must(template.ParseFS(templateFS, "templates/plans.
 // accountsTemplate renders the E7-S3d account switcher.
 var accountsTemplate = template.Must(template.ParseFS(templateFS, "templates/accounts.html"))
 
-// signUpTemplate renders the E5-S1 post-signup entry-point form. Parsed
-// once at init for the same reason as its siblings.
-var signUpTemplate = template.Must(template.ParseFS(templateFS, "templates/sign-up.html"))
+// signUpTemplate renders the E5-S1 post-signup entry-point form.
+var signUpTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/sign-up.html"))
 
 // Handler bundles every HTTP handler login-ui owns. When userAuth and
 // codeIssuer are nil the sign-in routes return 503 — letting /health remain
@@ -294,7 +298,7 @@ func (h *Handler) WithBilling(billing ports.BillingClient, successURL, cancelURL
 //
 // Per ADR-0019 signin_completed is a billable web-app event — a
 // durable-sink failure surfaces to the user as a generic
-// "could not complete sign-in" rather than a partial redirect so the
+// "Could not complete sign-in." rather than a partial redirect so the
 // accounting cannot have gaps.
 func (h *Handler) WithAudit(emitter audit.Emitter, service string) *Handler {
 	if emitter == nil {
@@ -321,11 +325,13 @@ func (h *Handler) Health(w http.ResponseWriter, _ *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// signInView is the data the sign-in template renders against. Error is
-// the only non-trivial field — populated when a prior POST failed so the
-// user can correct their entry without losing the challenge.
+// signInView is the data the sign-in template renders against. Error
+// drives the inline banner on a failed POST; Email is echoed back so a
+// bad-password retry does not force the user to retype their address.
+// The password is deliberately absent so it can never be reflected.
 type signInView struct {
 	LoginChallenge string
+	Email          string
 	Error          string
 
 	// ForgotPasswordEnabled is set by renderSignIn from the handler's wiring,
@@ -392,15 +398,15 @@ func (h *Handler) SignInPost(w http.ResponseWriter, r *http.Request) {
 	email := r.PostForm.Get("email")
 	password := r.PostForm.Get("password")
 	if loginChallenge == "" || email == "" || password == "" {
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Error: "email, password and login_challenge are required"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Email and password are required."})
 		return
 	}
 	subject, err := h.userAuth.VerifyCredentials(r.Context(), email, password)
 	if err != nil {
-		h.signInError(w, loginChallenge, err)
+		h.signInError(w, loginChallenge, email, err)
 		return
 	}
-	h.redeemAndRedirect(w, r, loginChallenge, subject)
+	h.redeemAndRedirect(w, r, loginChallenge, email, subject)
 }
 
 // signInWired guards both routes so the handler can degrade gracefully when
@@ -420,27 +426,30 @@ func (h *Handler) renderSignIn(w http.ResponseWriter, view signInView) {
 	view.ForgotPasswordEnabled = h.passwordReset != nil
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := signInTemplate.Execute(w, view); err != nil {
+	if err := signInTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("sign-in: template execution failed", "error", err)
 	}
 }
 
 // signInError maps the VerifyCredentials error to a user-safe message and
-// re-renders the form so the user can retry without losing the challenge.
-func (h *Handler) signInError(w http.ResponseWriter, loginChallenge string, err error) {
+// re-renders the form so the user can retry without losing the challenge
+// or the email they already typed. The password is never echoed.
+func (h *Handler) signInError(w http.ResponseWriter, loginChallenge, email string, err error) {
 	if apperrors.IsUnauthorized(err) {
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Error: "invalid email or password"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Invalid email or password."})
 		return
 	}
 	h.logger.Error("sign-in: credential verification failed", "error", err)
-	h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Error: "could not complete sign-in"})
+	h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 }
 
 // redeemAndRedirect calls auth-server's /internal/issue-code and bounces the
 // user-agent to the RP. RedirectURI and State come from auth-server's
 // response, which itself sourced them from the server-side LoginChallenge —
-// login-ui never trusts the form body for either value.
-func (h *Handler) redeemAndRedirect(w http.ResponseWriter, r *http.Request, loginChallenge, subject string) {
+// login-ui never trusts the form body for either value. The email from the
+// prior POST is only consulted on a failure re-render so the user does not
+// have to retype it; the happy path redirects before it is ever read.
+func (h *Handler) redeemAndRedirect(w http.ResponseWriter, r *http.Request, loginChallenge, email, subject string) {
 	resp, err := h.codeIssuer.IssueCode(r.Context(), ports.IssueCodeRequest{
 		LoginChallenge: loginChallenge,
 		SessionID:      subject,
@@ -451,18 +460,18 @@ func (h *Handler) redeemAndRedirect(w http.ResponseWriter, r *http.Request, logi
 	})
 	if err != nil {
 		h.logger.Error("sign-in: issue-code failed", "error", err)
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Error: "could not complete sign-in"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 		return
 	}
 	target, err := url.Parse(resp.RedirectURI)
 	if err != nil {
 		h.logger.Error("sign-in: malformed redirect_uri", "error", err)
-		http.Error(w, "could not complete sign-in", http.StatusInternalServerError)
+		http.Error(w, "Could not complete sign-in.", http.StatusInternalServerError)
 		return
 	}
 	if err := h.emitSigninCompleted(r.Context(), subject, loginChallenge); err != nil {
 		h.logger.Error("sign-in: audit emit failed", "error", err)
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Error: "could not complete sign-in"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 		return
 	}
 	q := target.Query()
@@ -607,7 +616,7 @@ func (h *Handler) CheckoutPost(w http.ResponseWriter, r *http.Request) {
 		// SERVER_URL and the shared service token are set, so an
 		// unconfigured deployment falls back to the return_to path.
 		if form.LoginChallenge != "" && h.codeIssuer != nil {
-			h.redeemAndRedirect(w, r, form.LoginChallenge, form.Subject)
+			h.redeemAndRedirect(w, r, form.LoginChallenge, form.Email, form.Subject)
 			return
 		}
 		// Otherwise honour the operator-configured return_to allowlist
