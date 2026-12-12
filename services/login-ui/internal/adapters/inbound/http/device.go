@@ -145,11 +145,11 @@ func (h *Handler) applyDeviceDecision(w http.ResponseWriter, r *http.Request, us
 // message and re-renders the form so the user can retry.
 func (h *Handler) deviceCredentialError(w http.ResponseWriter, userCode string, err error) {
 	if apperrors.IsUnauthorized(err) {
-		h.renderDevice(w, deviceView{UserCode: userCode, Error: "invalid email or password"})
+		h.renderDevice(w, deviceView{UserCode: userCode, Error: "Invalid email or password."})
 		return
 	}
 	h.logger.Error("device: credential verification failed", "error", err)
-	h.renderDevice(w, deviceView{UserCode: userCode, Error: "could not complete device authorization"})
+	h.renderDevice(w, deviceView{UserCode: userCode, Error: "Could not complete device authorization."})
 }
 
 // deviceWired guards both routes so the handler can degrade gracefully

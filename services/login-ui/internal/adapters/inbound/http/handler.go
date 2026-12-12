@@ -298,7 +298,7 @@ func (h *Handler) WithBilling(billing ports.BillingClient, successURL, cancelURL
 //
 // Per ADR-0019 signin_completed is a billable web-app event — a
 // durable-sink failure surfaces to the user as a generic
-// "could not complete sign-in" rather than a partial redirect so the
+// "Could not complete sign-in." rather than a partial redirect so the
 // accounting cannot have gaps.
 func (h *Handler) WithAudit(emitter audit.Emitter, service string) *Handler {
 	if emitter == nil {
@@ -436,11 +436,11 @@ func (h *Handler) renderSignIn(w http.ResponseWriter, view signInView) {
 // or the email they already typed. The password is never echoed.
 func (h *Handler) signInError(w http.ResponseWriter, loginChallenge, email string, err error) {
 	if apperrors.IsUnauthorized(err) {
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "invalid email or password"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Invalid email or password."})
 		return
 	}
 	h.logger.Error("sign-in: credential verification failed", "error", err)
-	h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "could not complete sign-in"})
+	h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 }
 
 // redeemAndRedirect calls auth-server's /internal/issue-code and bounces the
@@ -460,18 +460,18 @@ func (h *Handler) redeemAndRedirect(w http.ResponseWriter, r *http.Request, logi
 	})
 	if err != nil {
 		h.logger.Error("sign-in: issue-code failed", "error", err)
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "could not complete sign-in"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 		return
 	}
 	target, err := url.Parse(resp.RedirectURI)
 	if err != nil {
 		h.logger.Error("sign-in: malformed redirect_uri", "error", err)
-		http.Error(w, "could not complete sign-in", http.StatusInternalServerError)
+		http.Error(w, "Could not complete sign-in.", http.StatusInternalServerError)
 		return
 	}
 	if err := h.emitSigninCompleted(r.Context(), subject, loginChallenge); err != nil {
 		h.logger.Error("sign-in: audit emit failed", "error", err)
-		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "could not complete sign-in"})
+		h.renderSignIn(w, signInView{LoginChallenge: loginChallenge, Email: email, Error: "Could not complete sign-in."})
 		return
 	}
 	q := target.Query()

@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2338bdf8'/%3E%3C/svg%3E">
   <title>{{block "title" .}}Identity Platform{{end}} · Identity Platform</title>
   <style>
     :root {
@@ -55,7 +57,6 @@
       align-items: center;
       gap: 10px;
       color: var(--fg);
-      text-decoration: none;
       font-weight: 600;
       font-size: 14px;
       letter-spacing: 0.01em;
@@ -67,7 +68,6 @@
       border-radius: 4px;
       background: var(--accent);
     }
-    .wordmark:hover { color: #f1f5f9; }
     .shell {
       display: grid;
       place-items: center;
@@ -177,7 +177,16 @@
       color: var(--accent);
       text-decoration: none;
     }
+    a:visited { color: var(--accent); }
     a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+      .primary:active { transform: none; }
+    }
     .notice {
       margin: 0;
       font-size: 14px;
@@ -203,7 +212,7 @@
 <body>
   <div class="page">
     <header class="masthead">
-      <a href="/" class="wordmark">Identity Platform</a>
+      <span class="wordmark">Identity Platform</span>
     </header>
     <main class="shell">
       <section class="card">
