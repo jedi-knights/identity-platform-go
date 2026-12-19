@@ -89,9 +89,9 @@ check() {
     ok=0
   fi
 }
-check resources        "$n_res"  25
-check bundles          "$n_bun"  6
-check bundle_resources "$n_br"   37
+check resources        "$n_res"  26
+check bundles          "$n_bun"  10
+check bundle_resources "$n_br"   52
 check plans            "$n_plan" 3
 check plan_bundles     "$n_pb"   7
 

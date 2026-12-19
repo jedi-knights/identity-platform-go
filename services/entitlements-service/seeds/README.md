@@ -23,7 +23,7 @@ the seed appears incomplete.
 
 ## Catalog contents
 
-### Resources (25)
+### Resources (26)
 
 | Category        | Codes                                                                                                                                        |
 |-----------------|----------------------------------------------------------------------------------------------------------------------------------------------|
@@ -32,8 +32,9 @@ the seed appears incomplete.
 | `mcp-tool`      | 6 ECNL tools, 5 NWSL tools, 1 NCAA placeholder, 1 NFL placeholder                                                                            |
 | `data-source`   | `data:sports-reference`, `data:espn-scoreboards` (placeholders — real feed list to be confirmed)                                             |
 | `feature`       | `feature:touchline:match_review`, `hd_replays`, `multi_seat`, `pdf_export`                                                                   |
+| `broker`        | `broker:holocron` (ADR-0006 managed-broker surface)                                                                                          |
 
-### Bundles (6)
+### Bundles (10)
 
 | Bundle code                | Purpose                                                            |
 |----------------------------|--------------------------------------------------------------------|
@@ -43,6 +44,10 @@ the seed appears incomplete.
 | `bundle-ncaa-d1-women`     | Add-on: NCAA Soccer MCP scoped to D1 women                         |
 | `bundle-nwsl-full`         | Add-on: unrestricted NWSL MCP access                               |
 | `bundle-youth-free-tier`   | ECNL youth-only free tier                                          |
+| `bundle-mcp-nwsl-tier-1`   | ADR-0033 portal: full NWSL MCP (standalone)                        |
+| `bundle-mcp-ecnl-tier-1`   | ADR-0033 portal: full ECNL MCP (standalone)                        |
+| `bundle-holocron-starter`  | ADR-0033 portal: Holocron broker, starter quota profile            |
+| `bundle-holocron-pro`      | ADR-0033 portal: Holocron broker, pro quota profile                |
 
 ### Plan → bundle mappings (7)
 
@@ -58,6 +63,16 @@ answer is a UNION over all bundles the plan maps to.
 `bundle-ncaa-d1-women` and `bundle-nwsl-full` are **add-on bundles** —
 not attached to any plan by default. Sold separately in a future flow
 (Epic 4+).
+
+`bundle-mcp-nwsl-tier-1`, `bundle-mcp-ecnl-tier-1`,
+`bundle-holocron-starter`, and `bundle-holocron-pro` are the
+**ADR-0033 portal bundles** — sold standalone through the unified
+login-ui portal, not attached to Touchline plans. The portal's
+`/internal/provision` fan-out (identity-platform-go ADR-0033 §2)
+resolves these by bundle code directly, so they need no
+`plan_bundles` mapping. A follow-up PR adds `plans` rows with a
+loosened `tier` CHECK so portal checkouts can land through the
+existing `ActivatePlan` call.
 
 Plan codes match `infra/lago/plans/*.json` — the join key from Lago's
 subscription record to the entitlements catalog.
@@ -84,6 +99,22 @@ are picked up by the resolver at auth-check time.
 
 **`bundle-youth-free-tier`** — ECNL server + 4 public tools (no RPI, no
 downloads).
+
+**`bundle-mcp-nwsl-tier-1`** — NWSL MCP server + all 5 tools,
+unrestricted. Deliberately parallel to `bundle-nwsl-full` (the
+Touchline add-on) rather than merged — the two sales channels can
+evolve constraints independently.
+
+**`bundle-mcp-ecnl-tier-1`** — ECNL MCP server + all 6 tools,
+unrestricted. Distinct from `bundle-youth-free-tier` (which drops RPI
+and results); the portal Tier-1 bundle is the full paid surface.
+
+**`bundle-holocron-starter`** / **`bundle-holocron-pro`** — the
+`broker:holocron` resource with a `{"quota_profile": "..."}`
+constraint. The broker's connection-authz gate reads the resolved
+profile at handshake time; the two profiles differ in per-tenant
+byte rate and concurrent-topic cap (configured operator-side per
+ADR-0006, not here).
 
 ## Constraints — how per-membership metadata flows
 
@@ -159,9 +190,9 @@ map them into the appropriate `bundle_resources` batch. Re-run
 
 `apply.sh` runs against a live Postgres and asserts minimum row counts:
 
-- resources ≥ 25
-- bundles ≥ 6
-- bundle_resources ≥ 37
+- resources ≥ 26
+- bundles ≥ 10
+- bundle_resources ≥ 52
 - plans ≥ 3
 - plan_bundles ≥ 7
 
