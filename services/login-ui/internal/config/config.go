@@ -64,6 +64,35 @@ type PortalConfig struct {
 	// does not map a single env var to a nested map[string]string.
 	// Parsed in the composition root; malformed JSON fails startup.
 	BundlePricesJSON string `mapstructure:"bundle_prices_json"`
+
+	// CatalogJSON is a JSON document describing the service catalog
+	// the /portal/plans page renders. Shape:
+	//
+	//   {
+	//     "services": [
+	//       {
+	//         "service_id":   "cutline",
+	//         "display_name": "Cutline Sports Data",
+	//         "description":  "Standings, scores, rosters.",
+	//         "bundles": [
+	//           {"bundle_id":"cutline-tier-2","name":"Cutline Tier 2",
+	//            "description":"Developer tier","display_price":"$29/mo"}
+	//         ]
+	//       }
+	//     ]
+	//   }
+	//
+	// Sourced from LOGIN_UI_PORTAL_CATALOG_JSON. Empty leaves the
+	// /portal/plans route unregistered (same pattern as every other
+	// optional portal dep). Parsed in the composition root — malformed
+	// JSON fails startup loudly.
+	//
+	// The bundle_id values referenced here are keys into
+	// BundlePricesJSON. The composition root does NOT validate that
+	// correspondence today (operator could seed a bundle_id in the
+	// catalog with no matching price); the /portal/checkout handler
+	// would surface the mismatch as a 400 at checkout time.
+	CatalogJSON string `mapstructure:"catalog_json"`
 }
 
 // MetricsConfig configures the Prometheus scrape listener started alongside the
@@ -242,6 +271,7 @@ func Load() (*Config, error) {
 	v.SetDefault("portal.cutline_url", "")
 	v.SetDefault("portal.holocron_url", "")
 	v.SetDefault("portal.bundle_prices_json", "")
+	v.SetDefault("portal.catalog_json", "")
 	v.SetDefault("tracing.enabled", false)
 	v.SetDefault("tracing.service_version", "")
 	v.SetDefault("tracing.exporter_endpoint", "")

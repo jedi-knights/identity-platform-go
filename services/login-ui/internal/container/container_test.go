@@ -140,4 +140,65 @@ func TestNew_PortalMalformedBundlePricesFailsStartup(t *testing.T) {
 	}
 }
 
+// portalPlansStatus boots a container and reports the GET /portal/plans
+// status. 503 when the catalog is not wired; 200 when it is.
+func portalPlansStatus(t *testing.T, cfg *config.Config) int {
+	t.Helper()
+	ctx := context.Background()
+	logger := quietLogger(t)
+	c, err := container.New(ctx, cfg, logger)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/portal/plans", nil))
+	return rec.Code
+}
+
+func TestNew_PortalPlansDisabledWithoutCatalogJSON(t *testing.T) {
+	// Stripe + prices + URLs wired, but catalog_json empty — the
+	// /portal/plans route should still 503. Catalog absence disables
+	// the UI independently of the checkout path.
+	cfg := &config.Config{
+		Portal: config.PortalConfig{
+			StripeSecretKey:  "sk_test_x",
+			CutlineURL:       "http://cutline.internal",
+			BundlePricesJSON: `{"cutline-tier-2":"price_abc"}`,
+		},
+	}
+	if got := portalPlansStatus(t, cfg); got != http.StatusServiceUnavailable {
+		t.Errorf("GET /portal/plans = %d, want 503 without catalog_json", got)
+	}
+}
+
+func TestNew_PortalPlansRendersWhenCatalogJSONPresent(t *testing.T) {
+	cfg := &config.Config{
+		Portal: config.PortalConfig{
+			CatalogJSON: `{
+				"services": [{
+					"service_id": "cutline",
+					"display_name": "Cutline",
+					"bundles": [{"bundle_id": "cutline-tier-2", "name": "Tier 2", "display_price": "$29/mo"}]
+				}]
+			}`,
+		},
+	}
+	if got := portalPlansStatus(t, cfg); got != http.StatusOK {
+		t.Errorf("GET /portal/plans = %d, want 200 when catalog_json is set", got)
+	}
+}
+
+func TestNew_PortalMalformedCatalogJSONFailsStartup(t *testing.T) {
+	cfg := &config.Config{
+		Portal: config.PortalConfig{
+			CatalogJSON: "{not-json",
+		},
+	}
+	_, err := container.New(context.Background(), cfg, quietLogger(t))
+	if err == nil {
+		t.Fatal("expected startup error for malformed CatalogJSON, got nil")
+	}
+}
+
 func stringReader(s string) *strings.Reader { return strings.NewReader(s) }

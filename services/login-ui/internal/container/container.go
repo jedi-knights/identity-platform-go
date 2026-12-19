@@ -64,6 +64,7 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, holocronProvisionerProvider)
 	platform.Register(c, entitlementsProvisionerProvider)
 	platform.Register(c, bundlePricesProvider)
+	platform.Register(c, portalCatalogProvider)
 	platform.Register(c, pendingStoreProvider)
 	platform.Register(c, subscriptionStoreProvider)
 	platform.Register(c, dispatcherProvider)
@@ -92,6 +93,7 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 	passwordReset, _ := platform.Resolve[ports.PasswordResetter](ctx, c)
 	planActivator, _ := platform.Resolve[ports.AccountPlanActivator](ctx, c)
 	aggregator, _ := platform.Resolve[*checkout.Aggregator](ctx, c)
+	portalCatalog, _ := platform.Resolve[*inboundhttp.PortalCatalog](ctx, c)
 	h := inboundhttp.NewHandler(userAuth, codeIssuer, logger).
 		WithAudit(emitter, "login-ui").
 		WithDeviceDecider(deviceDecider).
@@ -107,6 +109,9 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 	}
 	if aggregator != nil {
 		h = h.WithPortalAggregator(aggregator)
+	}
+	if portalCatalog != nil {
+		h = h.WithPortalCatalog(portalCatalog)
 	}
 	// Both ports must resolve to enable the E7-S3d switcher; unwiring
 	// either surfaces as a 503 on /accounts.
