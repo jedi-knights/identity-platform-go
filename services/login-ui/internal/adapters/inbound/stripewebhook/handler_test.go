@@ -24,15 +24,19 @@ import (
 // ---- test doubles --------------------------------------------------
 
 type fakeCompleter struct {
-	calls  atomic.Int32
-	lastID string
-	result *checkout.AggregateResult
-	err    error
+	calls    atomic.Int32
+	lastID   string
+	lastSub  string
+	lastArgs checkout.CheckoutCompletedEvent
+	result   *checkout.AggregateResult
+	err      error
 }
 
-func (f *fakeCompleter) OnCheckoutCompleted(_ context.Context, sessionID string) (*checkout.AggregateResult, error) {
+func (f *fakeCompleter) OnCheckoutCompleted(_ context.Context, event checkout.CheckoutCompletedEvent) (*checkout.AggregateResult, error) {
 	f.calls.Add(1)
-	f.lastID = sessionID
+	f.lastID = event.StripeSessionID
+	f.lastSub = event.StripeSubscriptionID
+	f.lastArgs = event
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -41,8 +45,37 @@ func (f *fakeCompleter) OnCheckoutCompleted(_ context.Context, sessionID string)
 	}
 	return &checkout.AggregateResult{
 		TenantID:        "t-1",
-		StripeSessionID: sessionID,
+		StripeSessionID: event.StripeSessionID,
 		Results:         map[string]checkout.Result{},
+	}, nil
+}
+
+// fakeLifecycle stubs the aggregator's lifecycle entry point.
+// Captures the last event + returns a pre-set result (or zero
+// value). Default-constructed is "accepts everything, returns an
+// empty success" — good enough for tests that only need to assert
+// the dispatch path.
+type fakeLifecycle struct {
+	calls    atomic.Int32
+	lastArgs checkout.LifecycleEvent
+	result   *checkout.LifecycleResult
+	err      error
+}
+
+func (f *fakeLifecycle) OnSubscriptionLifecycle(_ context.Context, event checkout.LifecycleEvent) (*checkout.LifecycleResult, error) {
+	f.calls.Add(1)
+	f.lastArgs = event
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.result != nil {
+		return f.result, nil
+	}
+	return &checkout.LifecycleResult{
+		TenantID:             "t-1",
+		StripeSubscriptionID: event.StripeSubscriptionID,
+		StripeEventID:        event.StripeEventID,
+		Results:              map[string]checkout.LifecycleBundleResult{},
 	}, nil
 }
 
@@ -83,6 +116,21 @@ func newServer(t *testing.T, completer *fakeCompleter, opts ...stripewebhook.Opt
 	handler := stripewebhook.New(stripewebhook.Config{
 		SigningSecret: testSecret,
 		Completer:     completer,
+		Lifecycle:     &fakeLifecycle{},
+		Logger:        testLogger(),
+	}, opts...)
+	return httptest.NewServer(handler)
+}
+
+// newServerWithLifecycle lets a test observe the aggregator's
+// lifecycle entry point directly. Shares the signing secret + logger
+// with newServer so test fixtures stay interchangeable.
+func newServerWithLifecycle(t *testing.T, completer *fakeCompleter, lifecycle *fakeLifecycle, opts ...stripewebhook.Option) *httptest.Server {
+	t.Helper()
+	handler := stripewebhook.New(stripewebhook.Config{
+		SigningSecret: testSecret,
+		Completer:     completer,
+		Lifecycle:     lifecycle,
 		Logger:        testLogger(),
 	}, opts...)
 	return httptest.NewServer(handler)
@@ -352,6 +400,7 @@ func TestNew_PanicsOnMissingDependency(t *testing.T) {
 		return stripewebhook.Config{
 			SigningSecret: testSecret,
 			Completer:     &fakeCompleter{},
+			Lifecycle:     &fakeLifecycle{},
 			Logger:        testLogger(),
 		}
 	}
@@ -361,6 +410,7 @@ func TestNew_PanicsOnMissingDependency(t *testing.T) {
 	}{
 		{"empty SigningSecret", func(c *stripewebhook.Config) { c.SigningSecret = "" }},
 		{"nil Completer", func(c *stripewebhook.Config) { c.Completer = nil }},
+		{"nil Lifecycle", func(c *stripewebhook.Config) { c.Lifecycle = nil }},
 		{"nil Logger", func(c *stripewebhook.Config) { c.Logger = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,5 +423,135 @@ func TestNew_PanicsOnMissingDependency(t *testing.T) {
 			}()
 			_ = stripewebhook.New(cfg)
 		})
+	}
+}
+
+// invoicePaidEventPayload returns a minimal invoice.paid event
+// payload. Stripe's shape for invoice.* carries object.id as the
+// invoice id and object.subscription as the subscription id.
+func invoicePaidEventPayload(eventID, invoiceID, subID, status string) []byte {
+	return []byte(`{
+		"id":"` + eventID + `",
+		"object":"event",
+		"type":"invoice.paid",
+		"data":{"object":{"id":"` + invoiceID + `","object":"invoice","subscription":"` + subID + `","status":"` + status + `"}}
+	}`)
+}
+
+// subscriptionUpdatedEventPayload returns a minimal
+// customer.subscription.updated event payload. Stripe's shape for
+// customer.subscription.* carries object.id as the subscription id
+// directly.
+func subscriptionUpdatedEventPayload(eventID, subID, status string) []byte {
+	return []byte(`{
+		"id":"` + eventID + `",
+		"object":"event",
+		"type":"customer.subscription.updated",
+		"data":{"object":{"id":"` + subID + `","object":"subscription","status":"` + status + `"}}
+	}`)
+}
+
+func TestServeHTTP_InvoicePaidRoutesToLifecycle(t *testing.T) {
+	completer := &fakeCompleter{}
+	lifecycle := &fakeLifecycle{}
+	srv := newServerWithLifecycle(t, completer, lifecycle)
+	defer srv.Close()
+
+	payload := invoicePaidEventPayload("evt_1", "in_1", "sub_1", "paid")
+	sig := signPayload(t, payload, time.Now(), testSecret)
+	resp := postSigned(t, srv.URL, payload, sig)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != stdhttp.StatusOK {
+		t.Fatalf("status = %d, want 200 on routed lifecycle", resp.StatusCode)
+	}
+	if lifecycle.calls.Load() != 1 {
+		t.Fatalf("lifecycle calls = %d, want 1", lifecycle.calls.Load())
+	}
+	assertLifecycleArgs(t, lifecycle.lastArgs, "invoice.paid", "sub_1", "in_1", "paid")
+	if completer.calls.Load() != 0 {
+		t.Error("completer was called on a lifecycle event")
+	}
+}
+
+// assertLifecycleArgs centralises the field-by-field comparison so
+// each lifecycle-routing test stays under the gocyclo cap.
+func assertLifecycleArgs(t *testing.T, got checkout.LifecycleEvent, wantType, wantSub, wantInvoice, wantStatus string) {
+	t.Helper()
+	if got.StripeEventType != wantType {
+		t.Errorf("event_type: want %q, got %q", wantType, got.StripeEventType)
+	}
+	if got.StripeSubscriptionID != wantSub {
+		t.Errorf("subscription_id: want %q, got %q", wantSub, got.StripeSubscriptionID)
+	}
+	if got.StripeInvoiceID != wantInvoice {
+		t.Errorf("invoice_id: want %q, got %q", wantInvoice, got.StripeInvoiceID)
+	}
+	if got.SubscriptionStatus != wantStatus {
+		t.Errorf("status: want %q, got %q", wantStatus, got.SubscriptionStatus)
+	}
+}
+
+func TestServeHTTP_SubscriptionUpdatedRoutesToLifecycle(t *testing.T) {
+	completer := &fakeCompleter{}
+	lifecycle := &fakeLifecycle{}
+	srv := newServerWithLifecycle(t, completer, lifecycle)
+	defer srv.Close()
+
+	payload := subscriptionUpdatedEventPayload("evt_2", "sub_2", "past_due")
+	sig := signPayload(t, payload, time.Now(), testSecret)
+	resp := postSigned(t, srv.URL, payload, sig)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != stdhttp.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if lifecycle.calls.Load() != 1 {
+		t.Fatalf("lifecycle calls = %d, want 1", lifecycle.calls.Load())
+	}
+	assertLifecycleArgs(t, lifecycle.lastArgs, "customer.subscription.updated", "sub_2", "", "past_due")
+}
+
+func TestServeHTTP_LifecycleWithUnknownSubscriptionReturns200(t *testing.T) {
+	// Aggregator returns ErrSubscriptionNotFound; webhook logs it
+	// but still 200s so Stripe stops retrying.
+	completer := &fakeCompleter{}
+	lifecycle := &fakeLifecycle{err: checkout.ErrSubscriptionNotFound}
+	srv := newServerWithLifecycle(t, completer, lifecycle)
+	defer srv.Close()
+
+	payload := subscriptionUpdatedEventPayload("evt_3", "sub_unknown", "canceled")
+	sig := signPayload(t, payload, time.Now(), testSecret)
+	resp := postSigned(t, srv.URL, payload, sig)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != stdhttp.StatusOK {
+		t.Fatalf("status = %d, want 200 even on unknown subscription", resp.StatusCode)
+	}
+}
+
+func TestExtractCheckoutCompleted_CarriesSubscriptionID(t *testing.T) {
+	completer := &fakeCompleter{}
+	srv := newServer(t, completer)
+	defer srv.Close()
+
+	payload := []byte(`{
+		"id":"evt_cc_1",
+		"object":"event",
+		"type":"checkout.session.completed",
+		"data":{"object":{"id":"cs_test_1","object":"checkout.session","subscription":"sub_123"}}
+	}`)
+	sig := signPayload(t, payload, time.Now(), testSecret)
+	resp := postSigned(t, srv.URL, payload, sig)
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != stdhttp.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if completer.lastArgs.StripeSessionID != "cs_test_1" {
+		t.Errorf("session_id: want cs_test_1, got %q", completer.lastArgs.StripeSessionID)
+	}
+	if completer.lastArgs.StripeSubscriptionID != "sub_123" {
+		t.Errorf("subscription_id: want sub_123, got %q", completer.lastArgs.StripeSubscriptionID)
 	}
 }

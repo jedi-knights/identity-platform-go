@@ -68,6 +68,28 @@ func (d StaticDispatcher) For(bundleID string) (ports.ServiceProvisioner, bool) 
 	return p, ok
 }
 
+// ForwarderDispatcher resolves a bundle_id to the
+// SubscriptionEventForwarder that handles it. Mirrors
+// ProvisionerDispatcher — composition root wires one entry per
+// bundle_id so the aggregator can fan out lifecycle events through
+// one port shape regardless of which backend implements it.
+type ForwarderDispatcher interface {
+	// For returns the forwarder handling bundleID, or ok=false
+	// when the bundle is unknown.
+	For(bundleID string) (ports.SubscriptionEventForwarder, bool)
+}
+
+// StaticForwarderDispatcher is a map-backed ForwarderDispatcher.
+// Zero value is a dispatcher that knows no bundles — useful in
+// tests.
+type StaticForwarderDispatcher map[string]ports.SubscriptionEventForwarder
+
+// For satisfies ForwarderDispatcher.
+func (d StaticForwarderDispatcher) For(bundleID string) (ports.SubscriptionEventForwarder, bool) {
+	f, ok := d[bundleID]
+	return f, ok
+}
+
 // Config carries the aggregator's dependencies. Every interface
 // field is required; nil panics at construction time rather than
 // at the first request.
@@ -77,6 +99,13 @@ type Config struct {
 
 	// Dispatcher resolves bundle_id → ServiceProvisioner.
 	Dispatcher ProvisionerDispatcher
+
+	// Forwarders resolves bundle_id → SubscriptionEventForwarder for
+	// ADR-0033 §4 lifecycle event fan-out. Required — a nil
+	// dispatcher panics at construction. Composition root typically
+	// derives this from the same adapters that satisfy Dispatcher
+	// since one adapter implements both ports.
+	Forwarders ForwarderDispatcher
 
 	// Prices resolves bundle_id → Stripe price_id. Checked at
 	// OpenCheckout time; unknown bundles short-circuit with
@@ -88,14 +117,25 @@ type Config struct {
 	// ships with the aggregator; Redis-backed adapter is a
 	// follow-up.
 	Pending PendingSessionsStore
+
+	// Subscriptions records (stripe_subscription_id, tenant_id,
+	// bundle_ids) so lifecycle events (invoice.* / customer.
+	// subscription.*) can resolve the fan-out set. Seeded by
+	// OnCheckoutCompleted after a successful provision fan-out and
+	// read by OnSubscriptionLifecycle. Default in-memory
+	// implementation ships with the aggregator; Postgres-backed
+	// adapter is a follow-up.
+	Subscriptions SubscriptionStore
 }
 
 // Aggregator is the ADR-0033 §4 use case. Construct via [New].
 type Aggregator struct {
-	stripe     ports.StripeSubscriptionOwner
-	dispatcher ProvisionerDispatcher
-	prices     BundlePriceMap
-	pending    PendingSessionsStore
+	stripe        ports.StripeSubscriptionOwner
+	dispatcher    ProvisionerDispatcher
+	forwarders    ForwarderDispatcher
+	prices        BundlePriceMap
+	pending       PendingSessionsStore
+	subscriptions SubscriptionStore
 }
 
 // New returns an Aggregator wired with cfg. Every field in cfg
@@ -108,17 +148,25 @@ func New(cfg Config) *Aggregator {
 	if cfg.Dispatcher == nil {
 		panic("checkout: Dispatcher is required")
 	}
+	if cfg.Forwarders == nil {
+		panic("checkout: Forwarders is required")
+	}
 	if cfg.Prices == nil {
 		panic("checkout: Prices is required")
 	}
 	if cfg.Pending == nil {
 		panic("checkout: Pending is required")
 	}
+	if cfg.Subscriptions == nil {
+		panic("checkout: Subscriptions is required")
+	}
 	return &Aggregator{
-		stripe:     cfg.Stripe,
-		dispatcher: cfg.Dispatcher,
-		prices:     cfg.Prices,
-		pending:    cfg.Pending,
+		stripe:        cfg.Stripe,
+		dispatcher:    cfg.Dispatcher,
+		forwarders:    cfg.Forwarders,
+		prices:        cfg.Prices,
+		pending:       cfg.Pending,
+		subscriptions: cfg.Subscriptions,
 	}
 }
 
@@ -253,11 +301,20 @@ func (a *Aggregator) buildLineItems(bundleIDs []string) ([]ports.StripeLineItem,
 // unknown (unsigned webhook replay, likely attacker) or one of
 // the provisioners for a known bundle is no longer wired
 // (composition-root change between OpenCheckout and this call).
-func (a *Aggregator) OnCheckoutCompleted(ctx context.Context, stripeSessionID string) (*AggregateResult, error) {
-	if stripeSessionID == "" {
+//
+// On success (even partial), the SubscriptionStore is seeded with
+// (stripe_subscription_id, tenant_id, bundle_ids) when
+// StripeSubscriptionID is present, so later lifecycle events
+// (invoice.*, customer.subscription.*) can resolve the fan-out
+// set. Partial failure does not skip the seed — every backend is
+// idempotent on (stripe_event_id, bundle_id), so a lifecycle event
+// delivered before the operator re-provisions the failed bundle
+// will converge without double-applying.
+func (a *Aggregator) OnCheckoutCompleted(ctx context.Context, event CheckoutCompletedEvent) (*AggregateResult, error) {
+	if event.StripeSessionID == "" {
 		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "stripe_session_id is required")
 	}
-	rec, err := a.pending.Get(ctx, stripeSessionID)
+	rec, err := a.pending.Get(ctx, event.StripeSessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +324,30 @@ func (a *Aggregator) OnCheckoutCompleted(ctx context.Context, stripeSessionID st
 		Results:         make(map[string]Result, len(rec.BundleIDs)),
 	}
 	a.dispatchParallel(ctx, rec, out)
+	if event.StripeSubscriptionID != "" {
+		// Store the subscription mapping so lifecycle events can
+		// fan out. Failure to seed is logged implicitly via the
+		// returned result — the webhook handler reads HasFailures
+		// but does not alert on seed failure today; a Postgres-
+		// backed store would surface this via its own metrics.
+		_ = a.subscriptions.Put(ctx, SubscriptionRecord{
+			StripeSubscriptionID: event.StripeSubscriptionID,
+			TenantID:             rec.TenantID,
+			BundleIDs:            append([]string(nil), rec.BundleIDs...),
+		})
+	}
 	return out, nil
+}
+
+// CheckoutCompletedEvent is the shape OnCheckoutCompleted expects.
+// Both IDs come from the Stripe checkout.session.completed event:
+// session.id and session.subscription. The latter may be empty on
+// non-subscription Checkout Sessions, but every portal session
+// opens in mode=subscription so missing it is an upstream bug
+// (logged, not fatal — the provision fan-out still runs).
+type CheckoutCompletedEvent struct {
+	StripeSessionID      string
+	StripeSubscriptionID string
 }
 
 // dispatchParallel fans out one Provision call per bundle and

@@ -73,7 +73,16 @@ const DefaultTolerance = 5 * time.Minute
 // whole event just because one backend was briefly unreachable —
 // the per-backend retry loop is a separate concern).
 type CheckoutCompleter interface {
-	OnCheckoutCompleted(ctx context.Context, stripeSessionID string) (*checkout.AggregateResult, error)
+	OnCheckoutCompleted(ctx context.Context, event checkout.CheckoutCompletedEvent) (*checkout.AggregateResult, error)
+}
+
+// LifecycleHandler is the inbound port the webhook calls for
+// invoice.* and customer.subscription.* events. The aggregator's
+// OnSubscriptionLifecycle satisfies it at composition time. Split
+// from CheckoutCompleter so test doubles can stub one shape without
+// re-implementing both.
+type LifecycleHandler interface {
+	OnSubscriptionLifecycle(ctx context.Context, event checkout.LifecycleEvent) (*checkout.LifecycleResult, error)
 }
 
 // Config carries the handler's required dependencies. Every field
@@ -87,6 +96,12 @@ type Config struct {
 	// Completer is the aggregator's inbound surface for
 	// checkout.session.completed.
 	Completer CheckoutCompleter
+
+	// Lifecycle is the aggregator's inbound surface for invoice.*
+	// and customer.subscription.* events. Required at construction
+	// so the handler can fan out lifecycle events without a second
+	// setter.
+	Lifecycle LifecycleHandler
 
 	// Logger receives one structured record per request so
 	// operators can diagnose rejections without exposing reason
@@ -121,6 +136,7 @@ func WithTolerance(d time.Duration) Option {
 type Handler struct {
 	signingSecret string
 	completer     CheckoutCompleter
+	lifecycle     LifecycleHandler
 	logger        logging.Logger
 	maxBodyBytes  int64
 	tolerance     time.Duration
@@ -136,6 +152,9 @@ func New(cfg Config, opts ...Option) *Handler {
 	if cfg.Completer == nil {
 		panic("stripewebhook: Completer is required")
 	}
+	if cfg.Lifecycle == nil {
+		panic("stripewebhook: Lifecycle is required")
+	}
 	if cfg.Logger == nil {
 		panic("stripewebhook: Logger is required")
 	}
@@ -146,6 +165,7 @@ func New(cfg Config, opts ...Option) *Handler {
 	return &Handler{
 		signingSecret: cfg.SigningSecret,
 		completer:     cfg.Completer,
+		lifecycle:     cfg.Lifecycle,
 		logger:        cfg.Logger,
 		maxBodyBytes:  o.maxBodyBytes,
 		tolerance:     o.tolerance,
@@ -215,12 +235,7 @@ func (h *Handler) dispatch(ctx context.Context, w http.ResponseWriter, event str
 	case "checkout.session.completed":
 		h.handleCheckoutCompleted(ctx, w, event)
 	case "invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted":
-		// Follow-up PR forwards these to each affected backend's
-		// /internal/subscription_event per ADR-0033 §4. Until then,
-		// log + 200 so Stripe does not retry.
-		h.logger.InfoContext(ctx, "stripewebhook: deferred event type acknowledged",
-			"event_id", event.ID, "event_type", string(event.Type))
-		writeStatus(w, http.StatusOK)
+		h.handleSubscriptionLifecycle(ctx, w, event)
 	default:
 		h.logger.InfoContext(ctx, "stripewebhook: ignoring unrelated event type",
 			"event_id", event.ID, "event_type", string(event.Type))
@@ -241,12 +256,12 @@ func (h *Handler) dispatch(ctx context.Context, w http.ResponseWriter, event str
 // logs / metrics and re-provision the stuck bundle via the admin
 // CLI than have Stripe pound the endpoint for days.
 func (h *Handler) handleCheckoutCompleted(ctx context.Context, w http.ResponseWriter, event stripe.Event) {
-	sessionID, err := extractSessionID(event)
+	completed, err := extractCheckoutCompleted(event)
 	if err != nil {
 		h.writeError(w, ctx, http.StatusBadRequest, "parse session", err)
 		return
 	}
-	result, err := h.completer.OnCheckoutCompleted(ctx, sessionID)
+	result, err := h.completer.OnCheckoutCompleted(ctx, completed)
 	if err != nil {
 		// Aggregator-level error (unknown session, infrastructure
 		// failure) — surface so Stripe retries. Unknown session is
@@ -257,7 +272,8 @@ func (h *Handler) handleCheckoutCompleted(ctx context.Context, w http.ResponseWr
 	}
 	h.logger.InfoContext(ctx, "stripewebhook: checkout completed",
 		"event_id", event.ID,
-		"session_id", sessionID,
+		"session_id", completed.StripeSessionID,
+		"subscription_id", completed.StripeSubscriptionID,
 		"tenant_id", result.TenantID,
 		"bundle_count", len(result.Results),
 		"has_failures", result.HasFailures,
@@ -265,24 +281,99 @@ func (h *Handler) handleCheckoutCompleted(ctx context.Context, w http.ResponseWr
 	writeStatus(w, http.StatusOK)
 }
 
-// extractSessionID pulls the Session.ID out of event.Data.Raw.
-// stripe-go's EventData declares Raw as `json:"object"` — it holds
-// the raw bytes of data.object, not data itself. Parsing a simple
-// struct out of Raw is cheaper than instantiating stripe-go's
-// full CheckoutSession (dozens of fields the fan-out does not
-// consume) and keeps this package independent of future
-// CheckoutSession field changes upstream.
-func extractSessionID(event stripe.Event) (string, error) {
+// handleSubscriptionLifecycle translates a Stripe lifecycle event
+// into the aggregator's LifecycleEvent shape and dispatches. Mirrors
+// handleCheckoutCompleted's posture — 200 regardless of partial
+// failures because every forwarder is idempotent on
+// (stripe_event_id, bundle_id); a 500 would ask Stripe to retry the
+// whole fan-out and re-fire forwarders that already succeeded.
+//
+// The ONLY top-level error that justifies a 5xx is an unknown
+// subscription id (likely a tenant purge — something the operator
+// needs to see, but asking Stripe to retry won't fix it). We log +
+// 200 on that too so Stripe stops.
+func (h *Handler) handleSubscriptionLifecycle(ctx context.Context, w http.ResponseWriter, event stripe.Event) {
+	lifecycle, err := extractLifecycleEvent(event)
+	if err != nil {
+		h.writeError(w, ctx, http.StatusBadRequest, "parse lifecycle", err)
+		return
+	}
+	result, err := h.lifecycle.OnSubscriptionLifecycle(ctx, lifecycle)
+	if err != nil {
+		h.logger.InfoContext(ctx, "stripewebhook: lifecycle fan-out aborted",
+			"event_id", event.ID,
+			"event_type", string(event.Type),
+			"subscription_id", lifecycle.StripeSubscriptionID,
+			"error", err.Error(),
+		)
+		writeStatus(w, http.StatusOK)
+		return
+	}
+	h.logger.InfoContext(ctx, "stripewebhook: lifecycle fan-out",
+		"event_id", event.ID,
+		"event_type", string(event.Type),
+		"subscription_id", result.StripeSubscriptionID,
+		"tenant_id", result.TenantID,
+		"bundle_count", len(result.Results),
+		"has_failures", result.HasFailures,
+	)
+	writeStatus(w, http.StatusOK)
+}
+
+// extractCheckoutCompleted pulls the Session.ID and Session.Subscription
+// out of event.Data.Raw. Stripe-go's EventData declares Raw as
+// `json:"object"` — it holds the raw bytes of data.object, not data
+// itself.
+func extractCheckoutCompleted(event stripe.Event) (checkout.CheckoutCompletedEvent, error) {
 	var obj struct {
-		ID string `json:"id"`
+		ID           string `json:"id"`
+		Subscription string `json:"subscription"`
 	}
 	if err := json.Unmarshal(event.Data.Raw, &obj); err != nil {
-		return "", fmt.Errorf("decode event.data.object: %w", err)
+		return checkout.CheckoutCompletedEvent{}, fmt.Errorf("decode event.data.object: %w", err)
 	}
 	if obj.ID == "" {
-		return "", errors.New("event.data.object.id is empty")
+		return checkout.CheckoutCompletedEvent{}, errors.New("event.data.object.id is empty")
 	}
-	return obj.ID, nil
+	return checkout.CheckoutCompletedEvent{
+		StripeSessionID:      obj.ID,
+		StripeSubscriptionID: obj.Subscription,
+	}, nil
+}
+
+// extractLifecycleEvent translates a Stripe invoice.* or
+// customer.subscription.* event into the aggregator's LifecycleEvent
+// shape. For invoice.*, the object is an Invoice with `subscription`
+// + `status`; for customer.subscription.*, the object is a
+// Subscription with `id` + `status`. Both shapes land in the same
+// minimal struct.
+func extractLifecycleEvent(event stripe.Event) (checkout.LifecycleEvent, error) {
+	var obj struct {
+		ID           string `json:"id"`           // subscription event: the sub id; invoice event: the invoice id
+		Subscription string `json:"subscription"` // present on invoice.*
+		Status       string `json:"status"`       // present on both
+	}
+	if err := json.Unmarshal(event.Data.Raw, &obj); err != nil {
+		return checkout.LifecycleEvent{}, fmt.Errorf("decode event.data.object: %w", err)
+	}
+	lifecycle := checkout.LifecycleEvent{
+		StripeEventID:      event.ID,
+		StripeEventType:    string(event.Type),
+		SubscriptionStatus: obj.Status,
+	}
+	if obj.Subscription != "" {
+		// invoice.* event — object.id is the invoice id, subscription
+		// is the subscription id.
+		lifecycle.StripeSubscriptionID = obj.Subscription
+		lifecycle.StripeInvoiceID = obj.ID
+	} else {
+		// customer.subscription.* event — object.id IS the sub id.
+		lifecycle.StripeSubscriptionID = obj.ID
+	}
+	if lifecycle.StripeSubscriptionID == "" {
+		return checkout.LifecycleEvent{}, errors.New("lifecycle event missing subscription id")
+	}
+	return lifecycle, nil
 }
 
 // errMissingSignature is the sentinel surfaced when the header is
