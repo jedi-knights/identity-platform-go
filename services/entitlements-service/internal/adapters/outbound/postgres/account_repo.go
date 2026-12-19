@@ -222,7 +222,7 @@ func (r *AccountRepository) FindByUserID(ctx context.Context, userID string) (*d
 // pre-existing account.
 //
 // Uses ON CONFLICT (stripe_customer_id) WHERE stripe_customer_id IS
-// NOT NULL on the partial-unique index created by migration 000004.
+// NOT NULL on the partial-unique index created by migration 000005.
 // Concurrent calls with the same stripeCustomerID are serialised by
 // Postgres so the second caller sees the first's insert.
 func (r *AccountRepository) UpsertShellAccountByStripeCustomer(ctx context.Context, stripeCustomerID, displayName, billingEmail string) (*domain.Account, bool, error) {
