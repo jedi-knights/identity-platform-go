@@ -29,16 +29,20 @@ func (r Role) Valid() bool {
 
 // Account is the billing/entitlement unit — 1:1 with a Lago customer
 // once LagoCustomerID is wired. UserID is set only for personal accounts
-// (1:1 with a user); non-personal accounts (created via invite/admin)
-// leave it empty.
+// (1:1 with a user); non-personal accounts (created via invite/admin or
+// portal /admin/accounts) leave it empty. StripeCustomerID is set on
+// accounts created through the portal fan-out per ADR-0034 and empty
+// on accounts created via the register path before any Stripe customer
+// is attached.
 type Account struct {
-	ID             string
-	DisplayName    string
-	BillingEmail   string
-	UserID         string // "" for non-personal accounts
-	LagoCustomerID string // "" until Lago is wired
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID               string
+	DisplayName      string
+	BillingEmail     string
+	UserID           string // "" for non-personal accounts
+	LagoCustomerID   string // "" until Lago is wired
+	StripeCustomerID string // "" until a Stripe customer is attached (portal onramp)
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // IsPersonal reports whether this account is a personal account

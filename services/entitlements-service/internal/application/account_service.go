@@ -137,6 +137,60 @@ func (s *AccountService) CreatePersonalAccount(ctx context.Context, userID, emai
 	return acc, true, nil
 }
 
+// CreateShellAccountRequest is the input shape for CreateShellAccount.
+// Separate from the identity-service register path because the portal
+// admin surface (ADR-0033 / ADR-0034) creates billing-only shells
+// keyed on Stripe's customer identifier — no user is attached at
+// create time.
+type CreateShellAccountRequest struct {
+	StripeCustomerID string
+	DisplayName      string
+	BillingEmail     string
+}
+
+// CreateShellAccount creates a billing-only shell account for
+// req.StripeCustomerID, or returns the existing shell when one
+// already exists. Idempotent on StripeCustomerID — safe for login-ui
+// (new portal signup) and for the cutline backfill script (ADR-0005
+// §4) to call with the same value and converge on the same account.
+//
+// Returned created is true only on the insert path; the conflict path
+// returns the existing row with created=false so the HTTP adapter can
+// distinguish 201 Created from 200 OK. The account_shell_created
+// audit event is emitted only on the create path, matching the
+// shape of account_created (ADR-0018 + ADR-0019).
+func (s *AccountService) CreateShellAccount(ctx context.Context, req CreateShellAccountRequest) (*domain.Account, bool, error) {
+	if err := validateShellAccountInput(req); err != nil {
+		return nil, false, err
+	}
+	acc, created, err := s.repo.UpsertShellAccountByStripeCustomer(ctx, req.StripeCustomerID, req.DisplayName, req.BillingEmail)
+	if err != nil {
+		return nil, false, fmt.Errorf("upserting shell account for stripe_customer_id %q: %w", req.StripeCustomerID, err)
+	}
+	if created {
+		if err := s.emitShellAccountCreated(ctx, acc); err != nil {
+			return nil, false, err
+		}
+	}
+	return acc, created, nil
+}
+
+// GetAccountByStripeCustomer returns the account attached to
+// stripeCustomerID, or a not-found error when none exists. Used by
+// cutline's one-time backfill (ADR-0005 §4) to translate every
+// cutline.customers.stripe_customer_id into an accounts.id UUID. No
+// audit emission — list/read operations are unpaid per ADR-0019.
+func (s *AccountService) GetAccountByStripeCustomer(ctx context.Context, stripeCustomerID string) (*domain.Account, error) {
+	if stripeCustomerID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	acc, err := s.repo.FindByStripeCustomerID(ctx, stripeCustomerID)
+	if err != nil {
+		return nil, err
+	}
+	return acc, nil
+}
+
 // ListUserSeats returns every account seat userID occupies, joined
 // with the account display name and (if any) the currently-active plan
 // summary. Empty slice (nil error) for a user with no seats — the
@@ -428,6 +482,24 @@ func validatePersonalAccountInput(userID, email string) error {
 	return nil
 }
 
+// validateShellAccountInput enforces the wire-boundary shape rules
+// for CreateShellAccount. Billing-only shells have no user attached
+// at create time, so user_id is not validated here — but the Stripe
+// customer id, display name, and billing email are all required so
+// downstream Lago reconciliation has the fields it needs.
+func validateShellAccountInput(req CreateShellAccountRequest) error {
+	if req.StripeCustomerID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	if req.DisplayName == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "display_name is required")
+	}
+	if req.BillingEmail == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "billing_email is required")
+	}
+	return nil
+}
+
 // WithPlans wires the plan repository so the ActivatePlan use case can
 // resolve plan_code → plan_id and write account_plans. Nil is rejected
 // so a mis-composed container fails loudly at startup rather than at
@@ -573,6 +645,39 @@ func (s *AccountService) emitAccountCreated(ctx context.Context, acc *domain.Acc
 		},
 	}); err != nil {
 		return fmt.Errorf("audit emit (account_created): %w", err)
+	}
+	return nil
+}
+
+// emitShellAccountCreated emits the ADR-0018 account_shell_created
+// event. Fires only on the insert path (not on idempotent replay).
+// ActorType is "service" (not "user") because the portal admin
+// surface is machine-to-machine — no end-user has yet claimed the
+// shell. Attrs carry the Stripe customer id so downstream reconcilers
+// can join the new entitlements account against Lago without a
+// second lookup.
+func (s *AccountService) emitShellAccountCreated(ctx context.Context, acc *domain.Account) error {
+	if err := s.emitter.Emit(ctx, audit.Event{
+		EventType:      "account_shell_created",
+		Service:        s.service,
+		ActorType:      audit.ActorTypeService,
+		ActorID:        s.service,
+		SubjectID:      acc.ID,
+		Resource:       "endpoint:admin.accounts",
+		ResourceKind:   audit.ResourceKindEndpoint,
+		ResourceID:     "admin.accounts",
+		ResourceParent: s.service,
+		ResourcePath:   s.service + "/endpoint/admin.accounts",
+		Action:         "create",
+		Decision:       audit.DecisionAllow,
+		Attrs: map[string]any{
+			"billing_email":      acc.BillingEmail,
+			"stripe_customer_id": acc.StripeCustomerID,
+			"personal":           false,
+			"shell":              true,
+		},
+	}); err != nil {
+		return fmt.Errorf("audit emit (account_shell_created): %w", err)
 	}
 	return nil
 }
