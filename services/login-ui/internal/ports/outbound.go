@@ -456,6 +456,76 @@ type BillingClient interface {
 	CreatePortalSession(ctx context.Context, customerID string) (*PortalSession, error)
 }
 
+// UsageSummary is the aggregated billing picture rendered on the
+// portal dashboard. Represents one tenant's current invoice-in-progress
+// across the per-backend Lago subscriptions. Phase 2 (ADR-0033): the
+// dashboard shows "what will I owe at the next invoice."
+//
+// Each UsageSubscription is a per-backend row — cutline, holocron,
+// one MCP server each — projected from Lago's current_usage response.
+// MonthlyChargesCents is the sum across all subscriptions; the handler
+// renders it as the headline.
+type UsageSummary struct {
+	TenantID            string
+	MonthlyChargesCents int64
+	Currency            string
+	Subscriptions       []UsageSubscription
+}
+
+// UsageSubscription is one Lago subscription's slice of UsageSummary.
+// Fields correspond 1:1 to the shape Lago's
+// GET /customers/{id}/current_usage returns per subscription — the
+// adapter just projects.
+type UsageSubscription struct {
+	// ExternalSubscriptionID is Lago's subscription identifier — the
+	// composition root records this on account_plans after the
+	// subscription is opened.
+	ExternalSubscriptionID string
+
+	// PlanCode mirrors the plans.code the subscription references
+	// (mcp-nwsl-tier-1 etc.).
+	PlanCode string
+
+	// AmountCents is what this subscription is projected to charge
+	// at the next invoice, in the smallest currency unit.
+	AmountCents int64
+
+	// Currency is the ISO-4217 code Lago reports on this subscription.
+	Currency string
+
+	// Metrics is the per-billable-metric breakdown surfaced to the
+	// dashboard tile (publish bytes, consume bytes, tool invocations,
+	// …). Order matches Lago's; the template renders verbatim.
+	Metrics []UsageMetric
+}
+
+// UsageMetric is one billable-metric line on a UsageSubscription.
+// Lago reports units_count as a float; we keep it as an int64 because
+// every holocron / MCP metric is integer-valued today and a float on
+// the wire would be misleading. A future volume-weighted metric can
+// widen this to float without breaking the port surface.
+type UsageMetric struct {
+	Code        string // Lago BM code: broker.publish.messages, tool.invoked, …
+	DisplayName string
+	UnitsCount  int64
+	AmountCents int64
+}
+
+// UsageReader is the outbound port behind the portal dashboard
+// (ADR-0033 Phase 2). Implementations read Lago's current-usage
+// endpoint and aggregate across the per-backend subscriptions a
+// tenant holds. Returns an empty UsageSummary.Subscriptions (nil
+// error) for a tenant with no active subscriptions — the dashboard
+// renders an empty state, not an error.
+type UsageReader interface {
+	// FetchUsage returns the current-invoice-in-progress picture for
+	// tenantID. Context cancellation aborts in-flight Lago calls.
+	// Implementations MAY make N+1 calls (one list + one per sub);
+	// the dashboard handler bounds the wait via its own context
+	// timeout, not here.
+	FetchUsage(ctx context.Context, tenantID string) (*UsageSummary, error)
+}
+
 // PasswordResetter is the outbound port behind identity-service's
 // POST /auth/request-password-reset and POST /auth/reset-password.
 //

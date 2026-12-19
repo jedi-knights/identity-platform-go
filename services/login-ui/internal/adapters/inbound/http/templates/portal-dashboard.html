@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your usage</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      max-width: 820px;
+      margin: 3rem auto;
+      padding: 0 1rem;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 1.6rem; margin-bottom: 0.25rem; }
+    .tenant { color: #555; font-size: 0.9rem; margin-top: 0; margin-bottom: 2rem; }
+
+    .headline {
+      background: #f4f8ff;
+      border: 1px solid #c7dafe;
+      border-radius: 8px;
+      padding: 1.5rem;
+      margin-bottom: 2rem;
+    }
+    .headline-label { color: #555; margin: 0 0 0.25rem 0; font-size: 0.9rem; }
+    .headline-amount { font-size: 2rem; font-weight: 700; margin: 0; }
+
+    .sub {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    .sub h2 {
+      font-size: 1.1rem;
+      margin: 0 0 0.5rem 0;
+    }
+    .sub-total {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 600;
+      margin-bottom: 0.75rem;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.95rem;
+    }
+    table th {
+      text-align: left;
+      color: #555;
+      font-weight: 600;
+      padding: 0.35rem 0.5rem;
+      border-bottom: 1px solid #eee;
+    }
+    table td {
+      padding: 0.35rem 0.5rem;
+      border-bottom: 1px solid #f6f6f6;
+    }
+    table td.num, table th.num { text-align: right; }
+
+    .empty {
+      text-align: center;
+      color: #555;
+      padding: 3rem 1rem;
+      border: 1px dashed #ccc;
+      border-radius: 8px;
+    }
+    .error {
+      color: #b00020;
+      background: #fde7e9;
+      padding: 0.75rem 1rem;
+      border-radius: 6px;
+      margin-bottom: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Your usage</h1>
+  <p class="tenant" data-testid="dashboard-tenant">Tenant: {{ .TenantID }}</p>
+
+  {{ if .Error }}
+    <div class="error" data-testid="dashboard-error">{{ .Error }}</div>
+  {{ end }}
+
+  {{ if and .Summary .Summary.Subscriptions }}
+    <section class="headline" data-testid="dashboard-headline">
+      <p class="headline-label">Running total this period</p>
+      <p class="headline-amount" data-testid="dashboard-total">{{ formatCentsUSD .Summary.MonthlyChargesCents }}</p>
+    </section>
+
+    {{ range .Summary.Subscriptions }}
+      <section class="sub" data-testid="sub-{{ .ExternalSubscriptionID }}">
+        <h2>{{ .PlanCode }}</h2>
+        <div class="sub-total">
+          <span>Subscription total</span>
+          <span data-testid="sub-total-{{ .ExternalSubscriptionID }}">{{ formatCentsUSD .AmountCents }}</span>
+        </div>
+        {{ if .Metrics }}
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th class="num">Units</th>
+                <th class="num">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{ range .Metrics }}
+                <tr data-testid="metric-{{ .Code }}">
+                  <td>{{ if .DisplayName }}{{ .DisplayName }}{{ else }}{{ .Code }}{{ end }}</td>
+                  <td class="num">{{ .UnitsCount }}</td>
+                  <td class="num">{{ formatCentsUSD .AmountCents }}</td>
+                </tr>
+              {{ end }}
+            </tbody>
+          </table>
+        {{ end }}
+      </section>
+    {{ end }}
+  {{ else }}
+    <p class="empty" data-testid="dashboard-empty">No active subscriptions. Head to the catalog to get started.</p>
+  {{ end }}
+</body>
+</html>
