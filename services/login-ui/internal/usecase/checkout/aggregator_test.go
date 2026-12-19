@@ -65,10 +65,12 @@ func newAggregator(t *testing.T, provisioners map[string]ports.ServiceProvisione
 	t.Helper()
 	stripe := &fakeStripe{}
 	cfg := checkout.Config{
-		Stripe:     stripe,
-		Dispatcher: checkout.StaticDispatcher(provisioners),
-		Prices:     defaultPriceMap(),
-		Pending:    checkout.NewMemoryPendingStore(),
+		Stripe:        stripe,
+		Dispatcher:    checkout.StaticDispatcher(provisioners),
+		Forwarders:    checkout.StaticForwarderDispatcher{},
+		Prices:        defaultPriceMap(),
+		Pending:       checkout.NewMemoryPendingStore(),
+		Subscriptions: checkout.NewMemorySubscriptionStore(),
 	}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -252,7 +254,7 @@ func TestOnCheckoutCompleted_FansOutToEveryProvisioner(t *testing.T) {
 	}
 
 	// Act
-	result, err := agg.OnCheckoutCompleted(context.Background(), open.StripeSessionID)
+	result, err := agg.OnCheckoutCompleted(context.Background(), checkout.CheckoutCompletedEvent{StripeSessionID: open.StripeSessionID})
 
 	// Assert
 	if err != nil {
@@ -286,7 +288,7 @@ func TestOnCheckoutCompleted_PassesCorrectRequestFields(t *testing.T) {
 	}
 
 	// Act
-	if _, err := agg.OnCheckoutCompleted(context.Background(), open.StripeSessionID); err != nil {
+	if _, err := agg.OnCheckoutCompleted(context.Background(), checkout.CheckoutCompletedEvent{StripeSessionID: open.StripeSessionID}); err != nil {
 		t.Fatalf("OnCheckoutCompleted: %v", err)
 	}
 
@@ -326,7 +328,7 @@ func runPartialFailure(t *testing.T) *checkout.AggregateResult {
 	if err != nil {
 		t.Fatalf("OpenCheckout: %v", err)
 	}
-	result, err := agg.OnCheckoutCompleted(context.Background(), open.StripeSessionID)
+	result, err := agg.OnCheckoutCompleted(context.Background(), checkout.CheckoutCompletedEvent{StripeSessionID: open.StripeSessionID})
 	if err != nil {
 		t.Fatalf("unexpected top-level error: %v", err)
 	}
@@ -377,7 +379,7 @@ func TestOnCheckoutCompleted_UnknownSessionIsNotFound(t *testing.T) {
 	agg, _ := newAggregator(t, map[string]ports.ServiceProvisioner{})
 
 	// Act
-	_, err := agg.OnCheckoutCompleted(context.Background(), "cs_test_missing")
+	_, err := agg.OnCheckoutCompleted(context.Background(), checkout.CheckoutCompletedEvent{StripeSessionID: "cs_test_missing"})
 
 	// Assert — maps to ErrSessionNotFound so the webhook handler can
 	// return 404 and Stripe stops retrying.
@@ -418,15 +420,17 @@ func TestOnCheckoutCompleted_MissingProvisionerAfterOpenRecordsAsFailure(t *test
 		BundleIDs:       []string{"cutline-tier-pro"},
 	})
 	agg3 := checkout.New(checkout.Config{
-		Stripe:     &fakeStripe{},
-		Dispatcher: checkout.StaticDispatcher{},
-		Prices:     defaultPriceMap(),
-		Pending:    rawStore,
+		Stripe:        &fakeStripe{},
+		Dispatcher:    checkout.StaticDispatcher{},
+		Forwarders:    checkout.StaticForwarderDispatcher{},
+		Prices:        defaultPriceMap(),
+		Pending:       rawStore,
+		Subscriptions: checkout.NewMemorySubscriptionStore(),
 	})
 	_ = agg2
 
 	// Act
-	result, err := agg3.OnCheckoutCompleted(context.Background(), open.StripeSessionID)
+	result, err := agg3.OnCheckoutCompleted(context.Background(), checkout.CheckoutCompletedEvent{StripeSessionID: open.StripeSessionID})
 
 	// Assert
 	if err != nil {

@@ -139,6 +139,53 @@ func dispatcherProvider(ctx context.Context, c *platform.Container) (checkout.St
 	return buildDispatcher(prices, provisioners), nil
 }
 
+// forwarderDispatcherProvider assembles the bundle_id →
+// SubscriptionEventForwarder map. The same three adapters satisfy
+// both ServiceProvisioner and SubscriptionEventForwarder, so this
+// is near-identical to dispatcherProvider and shares the same
+// prefix-based routing.
+func forwarderDispatcherProvider(ctx context.Context, c *platform.Container) (checkout.StaticForwarderDispatcher, error) {
+	prices, _ := platform.Resolve[checkout.BundlePriceMap](ctx, c)
+	if len(prices) == 0 {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	forwarders := map[string]ports.SubscriptionEventForwarder{}
+	if adapter, _ := platform.Resolve[*cutlineservice.PlanActivator](ctx, c); adapter != nil {
+		forwarders[cutlineservice.ServiceID] = adapter
+	}
+	if adapter, _ := platform.Resolve[*holocronservice.PlanActivator](ctx, c); adapter != nil {
+		forwarders[holocronservice.ServiceID] = adapter
+	}
+	if adapter, _ := platform.Resolve[*entitlementsservice.ServiceProvisionerBridge](ctx, c); adapter != nil {
+		forwarders[entitlementsservice.ServiceID] = adapter
+	}
+	return buildForwarderDispatcher(prices, forwarders), nil
+}
+
+// buildForwarderDispatcher mirrors buildDispatcher over the
+// SubscriptionEventForwarder map. Separate helper so both
+// dispatchers keep single-type maps and the gocyclo budget on each
+// stays flat.
+func buildForwarderDispatcher(
+	prices checkout.BundlePriceMap,
+	forwarders map[string]ports.SubscriptionEventForwarder,
+) checkout.StaticForwarderDispatcher {
+	dispatcher := checkout.StaticForwarderDispatcher{}
+	for bundleID := range prices {
+		if adapter, ok := forwarders[resolveServiceID(bundleID)]; ok {
+			dispatcher[bundleID] = adapter
+		}
+	}
+	return dispatcher
+}
+
+// subscriptionStoreProvider wires the in-memory subscription store.
+// Always available — the aggregator requires a non-nil store for
+// lifecycle fan-out to work.
+func subscriptionStoreProvider(context.Context, *platform.Container) (checkout.SubscriptionStore, error) {
+	return checkout.NewMemorySubscriptionStore(), nil
+}
+
 // buildDispatcher walks every priced bundle and assigns the
 // provisioner keyed by its ADR-0033 prefix. Bundles whose target
 // provisioner is not wired are silently omitted — OpenCheckout
@@ -169,28 +216,35 @@ func resolveServiceID(bundleID string) string {
 }
 
 // aggregatorProvider wires the ADR-0033 §4 checkout aggregator.
-// Requires Stripe owner + prices + dispatcher + pending store; any
-// missing dep nil-resolves and the portal route serves 503.
+// Requires Stripe owner + prices + dispatcher + forwarder dispatcher
+// + pending store + subscription store; any missing dep nil-resolves
+// and the portal route serves 503.
 func aggregatorProvider(ctx context.Context, c *platform.Container) (*checkout.Aggregator, error) {
 	stripe, _ := platform.Resolve[ports.StripeSubscriptionOwner](ctx, c)
 	prices, _ := platform.Resolve[checkout.BundlePriceMap](ctx, c)
 	dispatcher, _ := platform.Resolve[checkout.StaticDispatcher](ctx, c)
+	forwarders, _ := platform.Resolve[checkout.StaticForwarderDispatcher](ctx, c)
 	pending, _ := platform.Resolve[checkout.PendingSessionsStore](ctx, c)
-	if stripe == nil || len(prices) == 0 || len(dispatcher) == 0 || pending == nil {
+	subs, _ := platform.Resolve[checkout.SubscriptionStore](ctx, c)
+	if stripe == nil || len(prices) == 0 || len(dispatcher) == 0 ||
+		len(forwarders) == 0 || pending == nil || subs == nil {
 		return nil, nil //nolint:nilnil // documented degradation path
 	}
 	return checkout.New(checkout.Config{
-		Stripe:     stripe,
-		Dispatcher: dispatcher,
-		Prices:     prices,
-		Pending:    pending,
+		Stripe:        stripe,
+		Dispatcher:    dispatcher,
+		Forwarders:    forwarders,
+		Prices:        prices,
+		Pending:       pending,
+		Subscriptions: subs,
 	}), nil
 }
 
 // stripeWebhookHandlerProvider wires the ADR-0033 §4 unified
 // webhook listener. Requires aggregator + webhook signing secret;
 // nil-resolves otherwise so the /stripe/webhook route is omitted
-// from the router.
+// from the router. The same aggregator satisfies both the
+// Completer and Lifecycle ports.
 func stripeWebhookHandlerProvider(ctx context.Context, c *platform.Container) (*stripewebhook.Handler, error) {
 	cfg := platform.MustResolve[*config.Config](ctx, c)
 	aggregator, _ := platform.Resolve[*checkout.Aggregator](ctx, c)
@@ -201,6 +255,7 @@ func stripeWebhookHandlerProvider(ctx context.Context, c *platform.Container) (*
 	return stripewebhook.New(stripewebhook.Config{
 		SigningSecret: cfg.Portal.StripeWebhookSecret,
 		Completer:     aggregator,
+		Lifecycle:     aggregator,
 		Logger:        logger,
 	}), nil
 }

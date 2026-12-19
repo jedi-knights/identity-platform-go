@@ -241,6 +241,78 @@ type ProvisionResponse struct {
 	PlanTier     string // cutline's plan_tier (free/developer/pro)
 }
 
+// SubscriptionEvent is the shape login-ui forwards to each backend's
+// POST /internal/subscription_event endpoint per ADR-0033 §4 (second
+// half). Carries exactly the fields each backend needs to drive its
+// own grace / 402 enforcement without re-parsing the full Stripe
+// event payload.
+//
+// Idempotency key is (StripeEventID, BundleID) — Stripe delivers
+// each event at least once, so a replay must converge on the same
+// outcome rather than double-updating the backend's subscription
+// state.
+type SubscriptionEvent struct {
+	// TenantID is the portfolio tenant root (ADR-0034) the event
+	// applies to. Looked up from the per-session subscription store
+	// in the aggregator before dispatch.
+	TenantID string
+
+	// BundleID is the specific bundle this forwarder is responsible
+	// for. The aggregator fans out one Dispatch call per bundle_id
+	// present on the subscription at event time, so each backend
+	// sees only its own bundle.
+	BundleID string
+
+	// StripeEventID + StripeEventType carry the event envelope so
+	// the backend can idempotency-key on StripeEventID + log the
+	// action with the event type the dashboard shows.
+	StripeEventID   string
+	StripeEventType string
+
+	// StripeSubscriptionID lets the backend correlate with its own
+	// subscription row. Empty on events that are not subscription-
+	// scoped (today none — every forwarded type is).
+	StripeSubscriptionID string
+
+	// StripeInvoiceID is populated on invoice.* events. Empty on
+	// customer.subscription.* events.
+	StripeInvoiceID string
+
+	// SubscriptionStatus is the subscription's status at event time
+	// ("active", "past_due", "canceled", "unpaid", etc.). Drives
+	// each backend's grace logic directly; the backend does not
+	// have to parse Stripe's object shape.
+	SubscriptionStatus string
+}
+
+// SubscriptionEventForwarder is the generic port for calling a
+// non-identity backend's POST /internal/subscription_event endpoint
+// per ADR-0033 §4. Implementations live under the same package as
+// each ServiceProvisioner — one adapter satisfies both ports
+// because every backend accepts both call shapes with the same
+// trust-boundary semantics (JWT via identity-platform-go issuer).
+//
+// Idempotency contract: Dispatch MUST be safe to retry with the
+// same SubscriptionEvent — the second call is a no-op on the
+// backend side (identified by StripeEventID + BundleID). This
+// keeps the aggregator's fan-out loop simple: on partial failure
+// the whole lifecycle event replay re-fires every forwarder, and
+// the ones that succeeded the first time converge rather than
+// double-apply.
+type SubscriptionEventForwarder interface {
+	// ServiceID returns the stable identifier for the backend
+	// this forwarder targets ("cutline", "holocron", …). Matches
+	// the ServiceProvisioner.ServiceID() of the same adapter.
+	ServiceID() string
+
+	// Dispatch POSTs the event to the backend's
+	// /internal/subscription_event endpoint. A nil error means the
+	// backend accepted or idempotently no-opped the event.
+	// Backend-returned BadRequest / NotFound bubble up as
+	// apperrors; infrastructure failures are wrapped as Internal.
+	Dispatch(ctx context.Context, event SubscriptionEvent) error
+}
+
 // ServiceProvisioner is the generic port for calling a non-identity
 // backend's POST /internal/provision endpoint per ADR-0033 §2.
 // Implementations live under internal/adapters/outbound/<service>service/;
