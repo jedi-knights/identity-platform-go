@@ -24,6 +24,7 @@ import (
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/cutlineservice"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/entitlementsservice"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/holocronservice"
+	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/portalauth"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/stripecheckout"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/config"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/ports"
@@ -51,29 +52,85 @@ func stripeOwnerProvider(ctx context.Context, c *platform.Container) (ports.Stri
 	return stripecheckout.New(cfg.Portal.StripeSecretKey), nil
 }
 
+// DefaultPortalAuthAudience is the shared `aud` value login-ui mints
+// portal:provision tokens under when LOGIN_UI_PORTAL_AUTH_AUDIENCE is
+// unset. Both backends' portalauth middleware (`CUTLINE_PORTAL_AUTH_
+// AUDIENCE`, `HOLOCRON_PROVISIONING_AUTH_AUDIENCE`) must verify
+// against the same string, so the default is stable and operator-
+// visible rather than randomly generated per-deploy.
+const DefaultPortalAuthAudience = "jedi-knights-portal"
+
+// portalAuthRequiredScope is the scope string login-ui requests on
+// its client_credentials grant. Matches the constant both backends
+// expose (cutline/internal/platform/portalauth.RequiredScope and
+// holocron/broker/internal/portalauth.RequiredScope) so a drift fails
+// the smoke rather than silently granting a weaker token.
+const portalAuthRequiredScope = "portal:provision"
+
+// portalTokenSourceProvider wires the OAuth 2.0 client_credentials
+// token source login-ui uses to mint the bearer token on cutline +
+// holocron portal fan-out calls (closes identity-platform-go #318).
+// Nil-resolves when any of the three required envs is unset — the
+// cutline + holocron provisioner providers inspect the resolved
+// token source and degrade when it's nil, so a half-configured
+// deployment serves 503 cleanly rather than minting un-authed POSTs.
+func portalTokenSourceProvider(ctx context.Context, c *platform.Container) (*portalauth.TokenSource, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	if cfg.Portal.AuthTokenURL == "" || cfg.Portal.AuthClientID == "" || cfg.Portal.AuthClientSecret == "" {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	audience := cfg.Portal.AuthAudience
+	if audience == "" {
+		audience = DefaultPortalAuthAudience
+	}
+	httpClient := platform.MustResolve[*http.Client](ctx, c)
+	return portalauth.New(portalauth.Config{
+		TokenURL:     cfg.Portal.AuthTokenURL,
+		ClientID:     cfg.Portal.AuthClientID,
+		ClientSecret: cfg.Portal.AuthClientSecret,
+		Scope:        portalAuthRequiredScope,
+		Audience:     audience,
+		HTTPClient:   httpClient,
+	})
+}
+
 // cutlineProvisionerProvider wires the cutline /internal/provision
-// adapter when LOGIN_UI_PORTAL_CUTLINE_URL is set. Nil-resolves
-// otherwise; dispatcherProvider then omits the cutline entry and
-// the aggregator refuses cutline bundles with a clear BadRequest.
+// adapter when LOGIN_UI_PORTAL_CUTLINE_URL is set AND a portal token
+// source resolved. Either missing = nil-resolves; dispatcherProvider
+// then omits the cutline entry and the aggregator refuses cutline
+// bundles with a clear BadRequest. The paired-resolution guard
+// prevents shipping an un-authed cutline fan-out (every call would
+// 401 once CUTLINE_PORTAL_AUTH_* is wired on the backend).
 func cutlineProvisionerProvider(ctx context.Context, c *platform.Container) (*cutlineservice.PlanActivator, error) {
 	cfg := platform.MustResolve[*config.Config](ctx, c)
 	if cfg.Portal.CutlineURL == "" {
 		return nil, nil //nolint:nilnil // documented degradation path
 	}
-	httpClient := platform.MustResolve[*http.Client](ctx, c)
-	return cutlineservice.NewPlanActivator(cfg.Portal.CutlineURL, httpClient), nil
+	tokenSource, _ := platform.Resolve[*portalauth.TokenSource](ctx, c)
+	if tokenSource == nil {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	baseClient := platform.MustResolve[*http.Client](ctx, c)
+	wrapped := portalauth.WrapClient(baseClient, tokenSource)
+	return cutlineservice.NewPlanActivator(cfg.Portal.CutlineURL, wrapped), nil
 }
 
 // holocronProvisionerProvider wires the holocron /internal/provision
-// adapter when LOGIN_UI_PORTAL_HOLOCRON_URL is set. Mirrors
-// cutlineProvisionerProvider's shape.
+// adapter when LOGIN_UI_PORTAL_HOLOCRON_URL is set AND a portal token
+// source resolved. Mirrors cutlineProvisionerProvider's shape — same
+// paired-resolution guard, same un-authed-fan-out prevention.
 func holocronProvisionerProvider(ctx context.Context, c *platform.Container) (*holocronservice.PlanActivator, error) {
 	cfg := platform.MustResolve[*config.Config](ctx, c)
 	if cfg.Portal.HolocronURL == "" {
 		return nil, nil //nolint:nilnil // documented degradation path
 	}
-	httpClient := platform.MustResolve[*http.Client](ctx, c)
-	return holocronservice.NewPlanActivator(cfg.Portal.HolocronURL, httpClient), nil
+	tokenSource, _ := platform.Resolve[*portalauth.TokenSource](ctx, c)
+	if tokenSource == nil {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	baseClient := platform.MustResolve[*http.Client](ctx, c)
+	wrapped := portalauth.WrapClient(baseClient, tokenSource)
+	return holocronservice.NewPlanActivator(cfg.Portal.HolocronURL, wrapped), nil
 }
 
 // entitlementsProvisionerProvider wraps the existing
