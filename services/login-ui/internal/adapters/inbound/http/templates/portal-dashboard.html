@@ -73,7 +73,26 @@
       border-radius: 6px;
       margin-bottom: 1rem;
     }
-  </style>
+    .actions {
+      margin: 2rem 0 1rem 0;
+    }
+    .actions a.manage-billing {
+      display: inline-block;
+      background: #1a56db;
+      color: #fff;
+      text-decoration: none;
+      padding: 0.6rem 1.1rem;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+    .actions a.manage-billing:hover { background: #1948b5; }
+    .actions .cta-hint {
+      color: #555;
+      font-size: 0.85rem;
+      margin-left: 0.75rem;
+    }
+</style>
 </head>
 <body>
   <h1>Your usage</h1>
@@ -120,6 +139,13 @@
     {{ end }}
   {{ else }}
     <p class="empty" data-testid="dashboard-empty">No active subscriptions. Head to the catalog to get started.</p>
+  {{ end }}
+
+  {{ if .BillingPortalHref }}
+    <div class="actions" data-testid="dashboard-actions">
+      <a class="manage-billing" href="{{ .BillingPortalHref }}" data-testid="dashboard-manage-billing">Manage billing</a>
+      <span class="cta-hint">Change plans, cancel, or update payment method.</span>
+    </div>
   {{ end }}
 </body>
 </html>

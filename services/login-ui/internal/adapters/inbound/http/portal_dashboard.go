@@ -8,11 +8,21 @@
 // route from 503 to 200. Phase 2 operators enable this once they
 // have Lago BMs seeded (ADR-0006 §4); earlier deploys keep the
 // route unregistered-as-503 posture every other portal surface uses.
+//
+// Phase 3 small-form plan changes: when billing is wired, the
+// template exposes a "Manage billing" link to /billing/portal, which
+// opens the Stripe Customer Portal. Cancel + swap-within-product-
+// family flow through there; the resulting customer.subscription.*
+// events reach backends via the existing OnSubscriptionLifecycle
+// fan-out (ADR-0033 §4). login-ui does not own a mutation surface in
+// this form — Stripe's hosted UI is the system of record for every
+// line-item change.
 package http
 
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/ports"
 )
@@ -27,10 +37,15 @@ func (h *Handler) WithUsageReader(r ports.UsageReader) *Handler {
 // portalDashboardView is the template model. Mirrors
 // portalPlansView's identity threading (TenantID from a query param;
 // a future session-cookie layer sources this from the cookie).
+//
+// BillingPortalHref is non-empty only when billing is wired — empty
+// hides the "Manage billing" CTA cleanly rather than linking to a
+// 503.
 type portalDashboardView struct {
-	TenantID string
-	Summary  *ports.UsageSummary
-	Error    string
+	TenantID          string
+	Summary           *ports.UsageSummary
+	Error             string
+	BillingPortalHref string
 }
 
 // PortalDashboardGet renders the metered-usage dashboard.
@@ -68,9 +83,24 @@ func (h *Handler) PortalDashboardGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.renderPortalDashboard(w, portalDashboardView{
-		TenantID: tenantID,
-		Summary:  summary,
+		TenantID:          tenantID,
+		Summary:           summary,
+		BillingPortalHref: h.billingPortalHref(tenantID),
 	})
+}
+
+// billingPortalHref returns the /billing/portal URL threaded with the
+// dashboard tenant as the subject, or "" when billing is unwired.
+// Per ADR-0034 the tenant root is an identity-service account whose
+// id doubles as the authenticated subject, so threading the tenant
+// value as ?subject= resolves to the same Lago customer /billing/
+// portal expects. net/url.QueryEscape on the tenant value keeps the
+// link safe for operator-provided tenant ids with reserved characters.
+func (h *Handler) billingPortalHref(tenantID string) string {
+	if h.billing == nil {
+		return ""
+	}
+	return "/billing/portal?subject=" + url.QueryEscape(tenantID)
 }
 
 // renderPortalDashboard writes the template response. Logs on

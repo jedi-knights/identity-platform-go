@@ -131,6 +131,51 @@ func TestPortalDashboardGet_ReaderErrorReturns500(t *testing.T) {
 	}
 }
 
+func TestPortalDashboardGet_BillingWired_RendersManageBillingLink(t *testing.T) {
+	reader := &fakeUsageReader{summary: sampleSummary()}
+	billing := &fakeBilling{}
+	h := authhttp.NewHandler(nil, nil, noopLogger()).
+		WithUsageReader(reader).
+		WithBilling(billing, "https://unused/success", "https://unused/cancel")
+
+	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t+1", nil)
+	rec := httptest.NewRecorder()
+	h.PortalDashboardGet(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	assertContains(t, body, `data-testid="dashboard-manage-billing"`)
+	// The tenant arrives as ?tenant=t+1 (decodes to "t 1"), is
+	// re-escaped by net/url.QueryEscape to "t+1", and then html/
+	// template's URL-attribute context HTML-entity-escapes the raw
+	// `+` to `&#43;`. Browsers round-trip the entity back to `+`
+	// before the request reaches PortalGet, so this preserves the
+	// Lago subject identity through the redirect chain.
+	assertContains(t, body, `href="/billing/portal?subject=t&#43;1"`)
+}
+
+func TestPortalDashboardGet_BillingNil_HidesManageBillingLink(t *testing.T) {
+	reader := &fakeUsageReader{summary: sampleSummary()}
+	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)
+
+	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	rec := httptest.NewRecorder()
+	h.PortalDashboardGet(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, `data-testid="dashboard-manage-billing"`) {
+		t.Error("manage-billing link should be hidden when billing is unwired")
+	}
+	if strings.Contains(body, `/billing/portal`) {
+		t.Error("billing portal URL should not appear when billing is unwired")
+	}
+}
+
 func TestFormatCentsUSD(t *testing.T) {
 	cases := []struct {
 		cents int64
