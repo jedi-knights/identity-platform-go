@@ -10,7 +10,13 @@ import (
 // NewRouter builds the login-ui HTTP mux and wraps it with the platform
 // middleware stack (httpmw.Stack): request ID, trace ID, panic recovery, and
 // access logging, in that order.
-func NewRouter(h *Handler, logger logging.Logger) http.Handler {
+//
+// stripeWebhook is optional — when non-nil the ADR-0033 /stripe/webhook
+// route is registered. The composition root passes nil when the Stripe
+// webhook signing secret is unset, so the endpoint is omitted rather
+// than serving 503 (Stripe treats a 404 as a config error the operator
+// has to fix; a 503 would make Stripe retry indefinitely).
+func NewRouter(h *Handler, logger logging.Logger, stripeWebhook http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.Health)
 	mux.HandleFunc("GET /sign-in", h.SignInGet)
@@ -30,6 +36,9 @@ func NewRouter(h *Handler, logger logging.Logger) http.Handler {
 	mux.HandleFunc("POST /portal/checkout", h.PortalCheckoutPost)
 	mux.HandleFunc("GET /accounts", h.AccountsGet)
 	mux.HandleFunc("POST /accounts", h.AccountsPost)
+	if stripeWebhook != nil {
+		mux.Handle("POST /stripe/webhook", stripeWebhook)
+	}
 
 	return httpmw.Stack(logger)(mux)
 }

@@ -50,7 +50,7 @@ func newResetRouter(pr *fakePasswordResetter) http.Handler {
 	if pr != nil {
 		h = h.WithPasswordReset(pr)
 	}
-	return authhttp.NewRouter(h, logger)
+	return authhttp.NewRouter(h, logger, nil)
 }
 
 func serve(router http.Handler, method, target string, form url.Values) *httptest.ResponseRecorder {
@@ -318,7 +318,7 @@ func TestSignInGet_LinksToForgotPasswordOnlyWhenWired(t *testing.T) {
 		if pr != nil {
 			h = h.WithPasswordReset(pr)
 		}
-		return serve(authhttp.NewRouter(h, logger), http.MethodGet, "/sign-in?login_challenge=c1", nil).Body.String()
+		return serve(authhttp.NewRouter(h, logger, nil), http.MethodGet, "/sign-in?login_challenge=c1", nil).Body.String()
 	}
 
 	wired, unwired := signIn(&fakePasswordResetter{}), signIn(nil)
@@ -349,7 +349,7 @@ func redeemFrom(t *testing.T, headerName, headerValue string) string {
 	if headerValue != "" {
 		r.Header.Set("Fly-Client-IP", headerValue)
 	}
-	authhttp.NewRouter(h, logger).ServeHTTP(httptest.NewRecorder(), r)
+	authhttp.NewRouter(h, logger, nil).ServeHTTP(httptest.NewRecorder(), r)
 	if len(pr.resetIPs) != 1 {
 		t.Fatalf("upstream called %d times, want 1", len(pr.resetIPs))
 	}
