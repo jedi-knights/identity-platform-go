@@ -368,4 +368,50 @@ JOIN resources r ON r.code = c.resource_code
 ON CONFLICT (bundle_id, resource_id) DO UPDATE
   SET constraints = EXCLUDED.constraints;
 
+-- =============================================================================
+-- PORTAL PLANS (ADR-0033 §5)
+-- =============================================================================
+--
+-- One plan per portal bundle. The portal fan-out (login-ui
+-- ServiceProvisionerBridge) calls entitlements-service's ActivatePlan
+-- with bundle_id as plan_code — these rows are what makes that
+-- lookup resolve.
+--
+-- tier='addon' marks these as orthogonal to Touchline's free/coach/
+-- club ladder. The 000004 migration loosened the plans.tier CHECK
+-- to accept 'addon'; running this seed on a pre-000004 database is
+-- a CHECK violation (fail loud — the migration must land first).
+--
+-- seat_allowance=1 because portal subscriptions are per-tenant, not
+-- per-user; the broker's connection-authz gate reads quota from the
+-- bundle_resources constraint (quota_profile) instead. match_quota
+-- is NULL (not a Touchline concept for these bundles).
+
+INSERT INTO plans (code, display_name, tier, seat_allowance, match_quota) VALUES
+  ('mcp-nwsl-tier-1',         'MCP NWSL Tier 1',          'addon', 1, NULL),
+  ('mcp-ecnl-tier-1',         'MCP ECNL Tier 1',          'addon', 1, NULL),
+  ('holocron-broker-starter', 'Holocron Broker Starter',  'addon', 1, NULL),
+  ('holocron-broker-pro',     'Holocron Broker Pro',      'addon', 1, NULL)
+ON CONFLICT (code) DO UPDATE
+  SET display_name   = EXCLUDED.display_name,
+      tier           = EXCLUDED.tier,
+      seat_allowance = EXCLUDED.seat_allowance,
+      match_quota    = EXCLUDED.match_quota,
+      updated_at     = now();
+
+-- Each portal plan maps to exactly its matching portal bundle. No
+-- inheritance — portal bundles are self-contained per ADR-0033 §5's
+-- "self-contained bundles" promise.
+INSERT INTO plan_bundles (plan_id, bundle_id)
+SELECT p.id, b.id
+FROM plans p
+JOIN (VALUES
+  ('mcp-nwsl-tier-1',         'bundle-mcp-nwsl-tier-1'),
+  ('mcp-ecnl-tier-1',         'bundle-mcp-ecnl-tier-1'),
+  ('holocron-broker-starter', 'bundle-holocron-starter'),
+  ('holocron-broker-pro',     'bundle-holocron-pro')
+) AS m(plan_code, bundle_code) ON m.plan_code = p.code
+JOIN bundles b ON b.code = m.bundle_code
+ON CONFLICT (plan_id, bundle_id) DO NOTHING;
+
 COMMIT;

@@ -56,6 +56,16 @@ if [[ -n "$missing" ]]; then
   exit 3
 fi
 
+log "verifying plans.tier CHECK accepts 'addon' (000004 migration applied)"
+addon_ok=$(psql "$ENTITLEMENTS_DATABASE_URL" -tA -c "
+  SELECT COUNT(*) FROM pg_constraint
+  WHERE conname = 'plans_tier_check'
+    AND pg_get_constraintdef(oid) LIKE '%''addon''%';")
+if [[ "$addon_ok" != "1" ]]; then
+  log "plans.tier CHECK does not accept 'addon' — run 000004 migration first"
+  exit 3
+fi
+
 if [[ $DRY_RUN -eq 1 ]]; then
   log "--dry-run: skipping seed apply. Would psql -f $SEED_FILE"
 else
@@ -92,8 +102,8 @@ check() {
 check resources        "$n_res"  26
 check bundles          "$n_bun"  10
 check bundle_resources "$n_br"   52
-check plans            "$n_plan" 3
-check plan_bundles     "$n_pb"   7
+check plans            "$n_plan" 7
+check plan_bundles     "$n_pb"   11
 
 if [[ $ok -ne 1 ]]; then
   log "assertion failure — seed appears incomplete"
