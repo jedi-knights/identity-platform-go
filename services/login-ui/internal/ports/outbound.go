@@ -265,6 +265,54 @@ type ServiceProvisioner interface {
 	Provision(ctx context.Context, req ProvisionRequest) (*ProvisionResponse, error)
 }
 
+// OpenStripeSessionRequest carries the inputs the aggregator hands
+// to the Stripe adapter when opening a per-tenant subscription
+// Checkout Session (ADR-0033 §4). TenantID becomes the session's
+// client_reference_id so the webhook can join back to the pending
+// record without a separate metadata lookup.
+type OpenStripeSessionRequest struct {
+	TenantID   string
+	Email      string
+	LineItems  []StripeLineItem // one per selected bundle
+	SuccessURL string
+	CancelURL  string
+}
+
+// StripeLineItem is the login-ui projection of one Stripe Subscription
+// line item. PriceID resolves per bundle from a config-time
+// BundlePriceMap; Quantity is 1 for every current bundle shape.
+// BundleID is carried for audit / webhook-fanout routing even though
+// Stripe itself keys on PriceID.
+type StripeLineItem struct {
+	PriceID  string
+	Quantity int64
+	BundleID string
+}
+
+// StripeSession is the trimmed shape the aggregator persists after a
+// successful OpenSession call. URL is the hosted Checkout URL the
+// handler redirects the user to.
+type StripeSession struct {
+	ID  string
+	URL string
+}
+
+// StripeSubscriptionOwner is the outbound port for managing the
+// per-tenant Stripe Subscription Checkout flow (ADR-0033 §3).
+//
+// Scope for this port in the first delivery is opening the Checkout
+// Session; mutating line items (plan changes in ADR-0033 Phase 3)
+// comes later. Keeping the surface narrow lets the Stripe adapter
+// ship small and the aggregator unit-test with a fake.
+type StripeSubscriptionOwner interface {
+	// OpenSession creates a Stripe Checkout Session in
+	// mode=subscription with one line item per selected bundle.
+	// Returns the session id (persisted on the pending-provisioning
+	// record) + the hosted Checkout URL (the handler redirects the
+	// user to it).
+	OpenSession(ctx context.Context, req OpenStripeSessionRequest) (*StripeSession, error)
+}
+
 // ActiveAccountStore is the outbound port for reading and writing the
 // user's currently-selected account preference (E7-S3d). Backed by
 // identity-service GET/PUT /users/{id}/active-account (E7-S3a).
