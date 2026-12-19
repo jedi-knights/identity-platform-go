@@ -49,16 +49,22 @@ the seed appears incomplete.
 | `bundle-holocron-starter`  | ADR-0033 portal: Holocron broker, starter quota profile            |
 | `bundle-holocron-pro`      | ADR-0033 portal: Holocron broker, pro quota profile                |
 
-### Plan → bundle mappings (7)
+### Plan → bundle mappings (11)
 
-Higher tiers **inherit** lower tiers' bundles — the "what does Coach get?"
-answer is a UNION over all bundles the plan maps to.
+Touchline tiers **inherit** lower tiers' bundles — the "what does Coach
+get?" answer is a UNION over all bundles the plan maps to. Portal
+`addon` plans are **self-contained** and map to exactly one bundle each
+(no inheritance), per ADR-0033 §5.
 
-| Plan code          | Bundles granted                                                              |
-|--------------------|------------------------------------------------------------------------------|
-| `touchline-free`   | `bundle-free`, `bundle-youth-free-tier`                                      |
-| `touchline-coach`  | `bundle-free`, `bundle-touchline-coach`                                      |
-| `touchline-club`   | `bundle-free`, `bundle-touchline-coach`, `bundle-touchline-club`             |
+| Plan code                   | Tier    | Bundles granted                                                              |
+|-----------------------------|---------|------------------------------------------------------------------------------|
+| `touchline-free`            | free    | `bundle-free`, `bundle-youth-free-tier`                                      |
+| `touchline-coach`           | coach   | `bundle-free`, `bundle-touchline-coach`                                      |
+| `touchline-club`            | club    | `bundle-free`, `bundle-touchline-coach`, `bundle-touchline-club`             |
+| `mcp-nwsl-tier-1`           | addon   | `bundle-mcp-nwsl-tier-1`                                                     |
+| `mcp-ecnl-tier-1`           | addon   | `bundle-mcp-ecnl-tier-1`                                                     |
+| `holocron-broker-starter`   | addon   | `bundle-holocron-starter`                                                    |
+| `holocron-broker-pro`       | addon   | `bundle-holocron-pro`                                                        |
 
 `bundle-ncaa-d1-women` and `bundle-nwsl-full` are **add-on bundles** —
 not attached to any plan by default. Sold separately in a future flow
@@ -67,12 +73,12 @@ not attached to any plan by default. Sold separately in a future flow
 `bundle-mcp-nwsl-tier-1`, `bundle-mcp-ecnl-tier-1`,
 `bundle-holocron-starter`, and `bundle-holocron-pro` are the
 **ADR-0033 portal bundles** — sold standalone through the unified
-login-ui portal, not attached to Touchline plans. The portal's
-`/internal/provision` fan-out (identity-platform-go ADR-0033 §2)
-resolves these by bundle code directly, so they need no
-`plan_bundles` mapping. A follow-up PR adds `plans` rows with a
-loosened `tier` CHECK so portal checkouts can land through the
-existing `ActivatePlan` call.
+login-ui portal, not inherited from Touchline tiers. Each maps to a
+single matching `addon`-tier plan (`mcp-nwsl-tier-1`, etc.) so
+login-ui's `ActivatePlan` call resolves through the existing
+`plan_code` path. Migration 000004 loosened `plans.tier` CHECK to
+accept `addon`; running this seed against a pre-000004 database
+raises a CHECK violation — the migration must land first.
 
 Plan codes match `infra/lago/plans/*.json` — the join key from Lago's
 subscription record to the entitlements catalog.
@@ -193,8 +199,8 @@ map them into the appropriate `bundle_resources` batch. Re-run
 - resources ≥ 26
 - bundles ≥ 10
 - bundle_resources ≥ 52
-- plans ≥ 3
-- plan_bundles ≥ 7
+- plans ≥ 7
+- plan_bundles ≥ 11
 
 Exit codes: 0 = ok, 2 = Postgres unreachable, 3 = seed SQL errored,
 4 = post-seed row count assertions failed.
