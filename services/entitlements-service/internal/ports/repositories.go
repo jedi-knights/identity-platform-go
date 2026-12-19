@@ -61,6 +61,27 @@ type AccountRepository interface {
 	// FindByUserID returns the personal account owned by userID, or a
 	// not-found error when none exists.
 	FindByUserID(ctx context.Context, userID string) (*domain.Account, error)
+
+	// UpsertShellAccountByStripeCustomer creates a billing-only shell
+	// account for stripeCustomerID or returns the existing shell when
+	// one already exists. A shell account has NO owner seat — it is
+	// created by the portal admin surface (ADR-0033 / ADR-0034) before
+	// any user has signed in to claim it, and seats are attached later
+	// when the owning user authenticates via login-ui.
+	//
+	// Idempotency key is stripeCustomerID — concurrent calls with the
+	// same value must return the same account. Returns created=true
+	// only on the insert path; the conflict path returns the existing
+	// row with created=false so the HTTP adapter can distinguish
+	// 201 Created from 200 OK.
+	UpsertShellAccountByStripeCustomer(ctx context.Context, stripeCustomerID, displayName, billingEmail string) (acc *domain.Account, created bool, err error)
+
+	// FindByStripeCustomerID returns the account attached to
+	// stripeCustomerID, or ErrCodeNotFound when none exists. Used by
+	// cutline's backfill (ADR-0005 §4) to translate every existing
+	// cutline.customers.stripe_customer_id into an accounts.id UUID,
+	// and by login-ui to look up the tenant_id for a resumed signup.
+	FindByStripeCustomerID(ctx context.Context, stripeCustomerID string) (*domain.Account, error)
 }
 
 // SeatRepository is broken out from AccountRepository so future
