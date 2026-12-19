@@ -65,6 +65,46 @@ type PortalConfig struct {
 	// Parsed in the composition root; malformed JSON fails startup.
 	BundlePricesJSON string `mapstructure:"bundle_prices_json"`
 
+	// AuthTokenURL is the auth-server /oauth/token endpoint login-ui
+	// hits with client_credentials to mint the portal:provision-scoped
+	// bearer token every fan-out call carries. Sourced from
+	// LOGIN_UI_PORTAL_AUTH_TOKEN_URL. Empty = the portal fan-out
+	// http.Client is not built and cutline / holocron providers nil-
+	// resolve, matching the 503 degradation posture for every other
+	// optional portal dep.
+	//
+	// Convention: 6PN internal URL
+	// (e.g. http://jk-auth-server.internal:8080/oauth/token) so the
+	// token-mint hop stays on the private network. A public URL also
+	// works (auth-server exposes /oauth/token through the gateway) but
+	// adds latency on every cache-miss refresh.
+	AuthTokenURL string `mapstructure:"auth_token_url"`
+
+	// AuthClientID identifies login-ui as a registered OAuth client on
+	// auth-server. Required when AuthTokenURL is set. Sourced from
+	// LOGIN_UI_PORTAL_AUTH_CLIENT_ID. Registered via
+	// client-registry-service with scope `portal:provision` (operator
+	// runbook §12 pattern).
+	AuthClientID string `mapstructure:"auth_client_id"`
+
+	// AuthClientSecret is the HMAC secret issued at client registration
+	// time. Required when AuthTokenURL is set. Sourced from
+	// LOGIN_UI_PORTAL_AUTH_CLIENT_SECRET. Treat as a credential — never
+	// log, never surface in error messages.
+	AuthClientSecret string `mapstructure:"auth_client_secret"`
+
+	// AuthAudience is the `aud` claim that gets baked into the minted
+	// token via the OAuth 2.0 `resource` parameter (RFC 8707). cutline
+	// and holocron each verify incoming tokens against their own
+	// `*_AUDIENCE` env; the value here must match both backends'
+	// configured audience exactly. Sourced from
+	// LOGIN_UI_PORTAL_AUTH_AUDIENCE. Empty = the composition root falls
+	// back to a single shared default audience (`jedi-knights-portal`)
+	// that both backends must also use. Set explicitly when the
+	// deployment uses a different shared string or a per-backend
+	// audience scheme.
+	AuthAudience string `mapstructure:"auth_audience"`
+
 	// CatalogJSON is a JSON document describing the service catalog
 	// the /portal/plans page renders. Shape:
 	//
@@ -272,6 +312,10 @@ func Load() (*Config, error) {
 	v.SetDefault("portal.holocron_url", "")
 	v.SetDefault("portal.bundle_prices_json", "")
 	v.SetDefault("portal.catalog_json", "")
+	v.SetDefault("portal.auth_token_url", "")
+	v.SetDefault("portal.auth_client_id", "")
+	v.SetDefault("portal.auth_client_secret", "")
+	v.SetDefault("portal.auth_audience", "")
 	v.SetDefault("tracing.enabled", false)
 	v.SetDefault("tracing.service_version", "")
 	v.SetDefault("tracing.exporter_endpoint", "")

@@ -60,6 +60,7 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, activeAccountStoreProvider)
 	platform.Register(c, planActivatorProvider)
 	platform.Register(c, stripeOwnerProvider)
+	platform.Register(c, portalTokenSourceProvider)
 	platform.Register(c, cutlineProvisionerProvider)
 	platform.Register(c, holocronProvisionerProvider)
 	platform.Register(c, entitlementsProvisionerProvider)
