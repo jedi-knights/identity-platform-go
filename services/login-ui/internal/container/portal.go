@@ -19,6 +19,7 @@ import (
 	"github.com/jedi-knights/go-logging/pkg/logging"
 	platform "github.com/jedi-knights/go-platform/container"
 
+	inboundhttp "github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/inbound/http"
 	stripewebhook "github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/inbound/stripewebhook"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/cutlineservice"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/outbound/entitlementsservice"
@@ -106,6 +107,68 @@ func bundlePricesProvider(ctx context.Context, c *platform.Container) (checkout.
 		return nil, fmt.Errorf("portal: parse bundle_prices_json: %w", err)
 	}
 	return out, nil
+}
+
+// portalCatalogWire mirrors the JSON shape documented in
+// config.PortalConfig.CatalogJSON. Snake-case field tags match the
+// operator-facing config convention; the handler consumes the
+// decoded typed form.
+type portalCatalogWire struct {
+	Services []struct {
+		ServiceID   string `json:"service_id"`
+		DisplayName string `json:"display_name"`
+		Description string `json:"description"`
+		Bundles     []struct {
+			BundleID     string `json:"bundle_id"`
+			Name         string `json:"name"`
+			Description  string `json:"description"`
+			DisplayPrice string `json:"display_price"`
+		} `json:"bundles"`
+	} `json:"services"`
+}
+
+// portalCatalogProvider parses LOGIN_UI_PORTAL_CATALOG_JSON into the
+// handler's PortalCatalog shape. Empty JSON nil-resolves — the
+// /portal/plans route then serves 503, matching every other
+// optional portal dep. Malformed JSON fails startup; a catalog
+// that lists bundle_ids with no matching price is NOT rejected
+// here (surfaces at checkout time as a 400).
+func portalCatalogProvider(ctx context.Context, c *platform.Container) (*inboundhttp.PortalCatalog, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	raw := strings.TrimSpace(cfg.Portal.CatalogJSON)
+	if raw == "" {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	var wire portalCatalogWire
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
+		return nil, fmt.Errorf("portal: parse catalog_json: %w", err)
+	}
+	return buildPortalCatalog(wire), nil
+}
+
+// buildPortalCatalog projects the JSON wire shape onto the handler
+// types. Split so portalCatalogProvider stays short and the
+// projection is unit-testable without env plumbing.
+func buildPortalCatalog(wire portalCatalogWire) *inboundhttp.PortalCatalog {
+	services := make([]inboundhttp.PortalCatalogService, 0, len(wire.Services))
+	for _, s := range wire.Services {
+		bundles := make([]inboundhttp.PortalBundle, 0, len(s.Bundles))
+		for _, b := range s.Bundles {
+			bundles = append(bundles, inboundhttp.PortalBundle{
+				BundleID:     b.BundleID,
+				Name:         b.Name,
+				Description:  b.Description,
+				DisplayPrice: b.DisplayPrice,
+			})
+		}
+		services = append(services, inboundhttp.PortalCatalogService{
+			ServiceID:   s.ServiceID,
+			DisplayName: s.DisplayName,
+			Description: s.Description,
+			Bundles:     bundles,
+		})
+	}
+	return &inboundhttp.PortalCatalog{Services: services}
 }
 
 // pendingStoreProvider wires the in-memory pending-sessions store.
