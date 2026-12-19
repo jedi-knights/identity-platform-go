@@ -38,6 +38,14 @@ var signInTemplate = template.Must(template.ParseFS(templateFS, "templates/base.
 // Parsed once at init for the same reason as signInTemplate.
 var plansTemplate = template.Must(template.ParseFS(templateFS, "templates/plans.html"))
 
+// portalPlansTemplate renders the ADR-0033 service catalog — the
+// multi-select UI prospects use to pick any combination of OAuth /
+// Cutline / Holocron / MCP bundles and submit one Stripe Checkout.
+// Kept separate from plansTemplate because the two pages render
+// different models (Lago plans vs portal bundles) and operators are
+// expected to run both during the ADR-0033 transition window.
+var portalPlansTemplate = template.Must(template.ParseFS(templateFS, "templates/portal-plans.html"))
+
 // accountsTemplate renders the E7-S3d account switcher.
 var accountsTemplate = template.Must(template.ParseFS(templateFS, "templates/accounts.html"))
 
@@ -107,6 +115,14 @@ type Handler struct {
 	// than 500ing. The aggregator ships in internal/usecase/checkout and
 	// satisfies the interface structurally.
 	portalOpener PortalCheckoutOpener
+
+	// portalCatalog backs the ADR-0033 GET /portal/plans route. Nil =
+	// the route serves 503 — operators that have not yet composed the
+	// catalog see the gap cleanly rather than an empty page. The
+	// catalog is composition-root data, not fetched from entitlements-
+	// service at request time, because the Stripe price_id tied to
+	// each bundle is a deploy-time constant.
+	portalCatalog *PortalCatalog
 }
 
 // WithAllowedReturnHosts configures the E5-S4 return-URL validator from
