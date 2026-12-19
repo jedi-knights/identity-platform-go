@@ -21,6 +21,11 @@ func NewRouter(h *Handler, logger logging.Logger) http.Handler {
 	mux.HandleFunc("DELETE /accounts/{account_id}/seats/{user_id}", h.RemoveSeat)
 	mux.HandleFunc("POST /accounts/{account_id}/transfer-ownership", h.TransferOwnership)
 	mux.HandleFunc("POST /accounts/{account_id}/plans", h.ActivatePlan)
+	// ADR-0034 Step 1 — portal admin surface. Reached only from login-ui
+	// and the cutline backfill script; both run on Fly 6PN, matching
+	// the no-HTTP-auth pattern the rest of this service uses.
+	mux.HandleFunc("POST /admin/accounts", h.AdminCreateAccount)
+	mux.HandleFunc("GET /accounts/by-stripe-customer/{stripe_customer_id}", h.GetAccountByStripeCustomer)
 	mux.Handle("GET /health", httpserver.HealthHandler())
 	return httpmw.Stack(logger)(mux)
 }

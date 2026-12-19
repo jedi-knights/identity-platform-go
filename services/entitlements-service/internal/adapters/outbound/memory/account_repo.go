@@ -38,6 +38,7 @@ type AccountRepository struct {
 	mu       sync.Mutex
 	accounts map[string]*domain.Account // keyed by account ID
 	byUser   map[string]string          // user_id -> account ID (personal accounts only)
+	byStripe map[string]string          // stripe_customer_id -> account ID (shell accounts)
 	seats    map[string][]domain.Seat   // account ID -> seats
 	// allowanceOverride is a test-only escape hatch for
 	// SetSeatAllowance. Not persisted, not exposed via the port.
@@ -64,6 +65,7 @@ func NewAccountRepository() *AccountRepository {
 	return &AccountRepository{
 		accounts: make(map[string]*domain.Account),
 		byUser:   make(map[string]string),
+		byStripe: make(map[string]string),
 		seats:    make(map[string][]domain.Seat),
 	}
 }
@@ -123,6 +125,60 @@ func (r *AccountRepository) FindByUserID(_ context.Context, userID string) (*dom
 	accountID, ok := r.byUser[userID]
 	if !ok {
 		return nil, apperrors.New(apperrors.ErrCodeNotFound, "personal account not found for user "+userID)
+	}
+	return r.accounts[accountID], nil
+}
+
+// UpsertShellAccountByStripeCustomer creates a billing-only shell
+// account for stripeCustomerID or returns the existing one.
+// Idempotent on stripeCustomerID — matches the Postgres adapter's
+// ON CONFLICT (stripe_customer_id) semantics. No owner seat is
+// created; the shell is claimable later when the owning user signs in
+// via login-ui.
+func (r *AccountRepository) UpsertShellAccountByStripeCustomer(_ context.Context, stripeCustomerID, displayName, billingEmail string) (*domain.Account, bool, error) {
+	if stripeCustomerID == "" {
+		return nil, false, apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	if displayName == "" {
+		return nil, false, apperrors.New(apperrors.ErrCodeBadRequest, "display_name is required")
+	}
+	if billingEmail == "" {
+		return nil, false, apperrors.New(apperrors.ErrCodeBadRequest, "billing_email is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existingID, ok := r.byStripe[stripeCustomerID]; ok {
+		return r.accounts[existingID], false, nil
+	}
+	accountID, err := newID()
+	if err != nil {
+		return nil, false, fmt.Errorf("generating account id: %w", err)
+	}
+	now := time.Now().UTC()
+	acc := &domain.Account{
+		ID:               accountID,
+		DisplayName:      displayName,
+		BillingEmail:     billingEmail,
+		StripeCustomerID: stripeCustomerID,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	r.accounts[accountID] = acc
+	r.byStripe[stripeCustomerID] = accountID
+	return acc, true, nil
+}
+
+// FindByStripeCustomerID returns the account attached to
+// stripeCustomerID, or ErrCodeNotFound when none exists.
+func (r *AccountRepository) FindByStripeCustomerID(_ context.Context, stripeCustomerID string) (*domain.Account, error) {
+	if stripeCustomerID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	accountID, ok := r.byStripe[stripeCustomerID]
+	if !ok {
+		return nil, apperrors.New(apperrors.ErrCodeNotFound, "account not found for stripe_customer_id "+stripeCustomerID)
 	}
 	return r.accounts[accountID], nil
 }

@@ -140,12 +140,13 @@ func upsertAccountRow(ctx context.Context, tx pgx.Tx, userID, email string) (*do
 		INSERT INTO accounts (display_name, billing_email, user_id)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO NOTHING
-		RETURNING id, display_name, billing_email, user_id,
-		          COALESCE(lago_customer_id, ''), created_at, updated_at`
+		RETURNING id, display_name, billing_email, COALESCE(user_id, ''),
+		          COALESCE(lago_customer_id, ''), COALESCE(stripe_customer_id, ''),
+		          created_at, updated_at`
 	acc := &domain.Account{}
 	err := tx.QueryRow(ctx, insert, email, email, userID).Scan(
 		&acc.ID, &acc.DisplayName, &acc.BillingEmail, &acc.UserID,
-		&acc.LagoCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
+		&acc.LagoCustomerID, &acc.StripeCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
 	)
 	if err == nil {
 		return acc, true, nil
@@ -155,12 +156,13 @@ func upsertAccountRow(ctx context.Context, tx pgx.Tx, userID, email string) (*do
 	}
 	// Conflict path — read the existing row.
 	const sel = `
-		SELECT id, display_name, billing_email, user_id,
-		       COALESCE(lago_customer_id, ''), created_at, updated_at
+		SELECT id, display_name, billing_email, COALESCE(user_id, ''),
+		       COALESCE(lago_customer_id, ''), COALESCE(stripe_customer_id, ''),
+		       created_at, updated_at
 		FROM accounts WHERE user_id = $1`
 	err = tx.QueryRow(ctx, sel, userID).Scan(
 		&acc.ID, &acc.DisplayName, &acc.BillingEmail, &acc.UserID,
-		&acc.LagoCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
+		&acc.LagoCustomerID, &acc.StripeCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("read existing account after conflict: %w", err)
@@ -194,13 +196,14 @@ func insertOwnerSeat(ctx context.Context, tx pgx.Tx, accountID, userID string) e
 // not-found error when none exists.
 func (r *AccountRepository) FindByUserID(ctx context.Context, userID string) (*domain.Account, error) {
 	const q = `
-		SELECT id, display_name, billing_email, user_id,
-		       COALESCE(lago_customer_id, ''), created_at, updated_at
+		SELECT id, display_name, billing_email, COALESCE(user_id, ''),
+		       COALESCE(lago_customer_id, ''), COALESCE(stripe_customer_id, ''),
+		       created_at, updated_at
 		FROM accounts WHERE user_id = $1`
 	acc := &domain.Account{}
 	err := r.pool.QueryRow(ctx, q, userID).Scan(
 		&acc.ID, &acc.DisplayName, &acc.BillingEmail, &acc.UserID,
-		&acc.LagoCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
+		&acc.LagoCustomerID, &acc.StripeCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperrors.New(apperrors.ErrCodeNotFound, "personal account not found for user "+userID)
@@ -209,6 +212,89 @@ func (r *AccountRepository) FindByUserID(ctx context.Context, userID string) (*d
 		return nil, fmt.Errorf("find account by user_id: %w", err)
 	}
 	return acc, nil
+}
+
+// UpsertShellAccountByStripeCustomer creates a billing-only shell
+// account for stripeCustomerID or returns the existing shell when one
+// already exists. Unlike UpsertPersonalAccount this path writes no
+// owner seat — the shell is claimable later when the owning user
+// authenticates via login-ui and a seat row is inserted against the
+// pre-existing account.
+//
+// Uses ON CONFLICT (stripe_customer_id) WHERE stripe_customer_id IS
+// NOT NULL on the partial-unique index created by migration 000004.
+// Concurrent calls with the same stripeCustomerID are serialised by
+// Postgres so the second caller sees the first's insert.
+func (r *AccountRepository) UpsertShellAccountByStripeCustomer(ctx context.Context, stripeCustomerID, displayName, billingEmail string) (*domain.Account, bool, error) {
+	if err := validateShellInput(stripeCustomerID, displayName, billingEmail); err != nil {
+		return nil, false, err
+	}
+	const insert = `
+		INSERT INTO accounts (display_name, billing_email, stripe_customer_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (stripe_customer_id) WHERE stripe_customer_id IS NOT NULL DO NOTHING
+		RETURNING id, display_name, billing_email, COALESCE(user_id, ''),
+		          COALESCE(lago_customer_id, ''), COALESCE(stripe_customer_id, ''),
+		          created_at, updated_at`
+	acc := &domain.Account{}
+	err := r.pool.QueryRow(ctx, insert, displayName, billingEmail, stripeCustomerID).Scan(
+		&acc.ID, &acc.DisplayName, &acc.BillingEmail, &acc.UserID,
+		&acc.LagoCustomerID, &acc.StripeCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
+	)
+	if err == nil {
+		return acc, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, fmt.Errorf("insert shell account: %w", err)
+	}
+	// Conflict path — read the existing row keyed on stripe_customer_id.
+	existing, err := r.FindByStripeCustomerID(ctx, stripeCustomerID)
+	if err != nil {
+		return nil, false, fmt.Errorf("read existing shell after conflict: %w", err)
+	}
+	return existing, false, nil
+}
+
+// FindByStripeCustomerID returns the account attached to
+// stripeCustomerID, or ErrCodeNotFound when none exists. The
+// partial-unique index on (stripe_customer_id) WHERE stripe_customer_id
+// IS NOT NULL guarantees at most one match.
+func (r *AccountRepository) FindByStripeCustomerID(ctx context.Context, stripeCustomerID string) (*domain.Account, error) {
+	if stripeCustomerID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	const q = `
+		SELECT id, display_name, billing_email, COALESCE(user_id, ''),
+		       COALESCE(lago_customer_id, ''), COALESCE(stripe_customer_id, ''),
+		       created_at, updated_at
+		FROM accounts WHERE stripe_customer_id = $1`
+	acc := &domain.Account{}
+	err := r.pool.QueryRow(ctx, q, stripeCustomerID).Scan(
+		&acc.ID, &acc.DisplayName, &acc.BillingEmail, &acc.UserID,
+		&acc.LagoCustomerID, &acc.StripeCustomerID, &acc.CreatedAt, &acc.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperrors.New(apperrors.ErrCodeNotFound, "account not found for stripe_customer_id "+stripeCustomerID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find account by stripe_customer_id: %w", err)
+	}
+	return acc, nil
+}
+
+// validateShellInput enforces wire-boundary shape rules so
+// UpsertShellAccountByStripeCustomer stays under the gocyclo budget.
+func validateShellInput(stripeCustomerID, displayName, billingEmail string) error {
+	if stripeCustomerID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "stripe_customer_id is required")
+	}
+	if displayName == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "display_name is required")
+	}
+	if billingEmail == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "billing_email is required")
+	}
+	return nil
 }
 
 // FindSeat returns the seat identified by (accountID, userID) or a
