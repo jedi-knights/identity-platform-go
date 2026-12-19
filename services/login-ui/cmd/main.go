@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	inboundhttp "github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/inbound/http"
+	stripewebhook "github.com/ocrosby/identity-platform-go/services/login-ui/internal/adapters/inbound/stripewebhook"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/config"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/container"
 )
@@ -100,7 +101,16 @@ func shutdownWithTimeout(logger logging.Logger, name string, timeout time.Durati
 // under the gocyclo budget.
 func buildRouter(ctx context.Context, ctr *platform.Container, logger logging.Logger) http.Handler {
 	handler := platform.MustResolve[*inboundhttp.Handler](ctx, ctr)
-	mux := inboundhttp.NewRouter(handler, logger)
+	// stripeWebhook nil-resolves when LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET
+	// is unset — NewRouter then omits the /stripe/webhook route entirely
+	// rather than serving 503 (Stripe treats 404 as a config error the
+	// operator fixes; 503 would make Stripe retry indefinitely).
+	stripeWebhook, _ := platform.Resolve[*stripewebhook.Handler](ctx, ctr)
+	var webhookHTTP http.Handler
+	if stripeWebhook != nil {
+		webhookHTTP = stripeWebhook
+	}
+	mux := inboundhttp.NewRouter(handler, logger, webhookHTTP)
 	// otelhttp wraps the router so every inbound request becomes a
 	// server span; traceparent headers from the client (typically the
 	// browser following the auth-server /oauth/authorize redirect) are

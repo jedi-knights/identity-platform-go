@@ -21,8 +21,78 @@ type Config struct {
 	EntitlementsService EntitlementsServiceConfig `mapstructure:"entitlements_service"`
 	Audit               AuditConfig               `mapstructure:"audit"`
 	Billing             BillingConfig             `mapstructure:"billing"`
+	Portal              PortalConfig              `mapstructure:"portal"`
 	Tracing             TracingConfig             `mapstructure:"tracing"`
 	Metrics             MetricsConfig             `mapstructure:"metrics"`
+}
+
+// PortalConfig holds the ADR-0033 federated-portal wiring. Every
+// field is optional — when any required knob (Stripe keys, bundle
+// prices) is unset, the portal routes degrade to 503 and the legacy
+// single-plan /billing/checkout path keeps working.
+type PortalConfig struct {
+	// StripeSecretKey is the sk_... secret used to open Checkout
+	// Sessions. Required to enable the portal; empty = portal
+	// degrades to 503. Sourced from LOGIN_UI_PORTAL_STRIPE_SECRET_KEY.
+	StripeSecretKey string `mapstructure:"stripe_secret_key"`
+
+	// StripeWebhookSecret is the whsec_... value used to verify
+	// Stripe-Signature headers on incoming webhook deliveries.
+	// Required to enable /stripe/webhook; empty = the route is not
+	// registered. Sourced from LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET.
+	StripeWebhookSecret string `mapstructure:"stripe_webhook_secret"`
+
+	// CutlineURL is the base URL for cutline's /internal/provision
+	// endpoint (ADR-0005). Empty = cutline bundles cannot be
+	// dispatched and the aggregator refuses the checkout with
+	// BadRequest. Sourced from LOGIN_UI_PORTAL_CUTLINE_URL.
+	CutlineURL string `mapstructure:"cutline_url"`
+
+	// HolocronURL is the base URL for holocron's /internal/provision
+	// endpoint (ADR-0006). Empty = holocron bundles cannot be
+	// dispatched and the aggregator refuses the checkout with
+	// BadRequest. Sourced from LOGIN_UI_PORTAL_HOLOCRON_URL.
+	HolocronURL string `mapstructure:"holocron_url"`
+
+	// BundlePricesJSON is a JSON object mapping bundle_id to Stripe
+	// price_id. Sourced from LOGIN_UI_PORTAL_BUNDLE_PRICES_JSON.
+	// Example:
+	//
+	//   {"cutline-tier-2":"price_abc","holocron-starter":"price_def"}
+	//
+	// Env override is preferred over YAML because viper's AutomaticEnv
+	// does not map a single env var to a nested map[string]string.
+	// Parsed in the composition root; malformed JSON fails startup.
+	BundlePricesJSON string `mapstructure:"bundle_prices_json"`
+
+	// CatalogJSON is a JSON document describing the service catalog
+	// the /portal/plans page renders. Shape:
+	//
+	//   {
+	//     "services": [
+	//       {
+	//         "service_id":   "cutline",
+	//         "display_name": "Cutline Sports Data",
+	//         "description":  "Standings, scores, rosters.",
+	//         "bundles": [
+	//           {"bundle_id":"cutline-tier-2","name":"Cutline Tier 2",
+	//            "description":"Developer tier","display_price":"$29/mo"}
+	//         ]
+	//       }
+	//     ]
+	//   }
+	//
+	// Sourced from LOGIN_UI_PORTAL_CATALOG_JSON. Empty leaves the
+	// /portal/plans route unregistered (same pattern as every other
+	// optional portal dep). Parsed in the composition root — malformed
+	// JSON fails startup loudly.
+	//
+	// The bundle_id values referenced here are keys into
+	// BundlePricesJSON. The composition root does NOT validate that
+	// correspondence today (operator could seed a bundle_id in the
+	// catalog with no matching price); the /portal/checkout handler
+	// would surface the mismatch as a 400 at checkout time.
+	CatalogJSON string `mapstructure:"catalog_json"`
 }
 
 // MetricsConfig configures the Prometheus scrape listener started alongside the
@@ -196,6 +266,12 @@ func Load() (*Config, error) {
 	v.SetDefault("billing.success_url", "")
 	v.SetDefault("billing.cancel_url", "")
 	v.SetDefault("billing.allowed_return_hosts", "")
+	v.SetDefault("portal.stripe_secret_key", "")
+	v.SetDefault("portal.stripe_webhook_secret", "")
+	v.SetDefault("portal.cutline_url", "")
+	v.SetDefault("portal.holocron_url", "")
+	v.SetDefault("portal.bundle_prices_json", "")
+	v.SetDefault("portal.catalog_json", "")
 	v.SetDefault("tracing.enabled", false)
 	v.SetDefault("tracing.service_version", "")
 	v.SetDefault("tracing.exporter_endpoint", "")

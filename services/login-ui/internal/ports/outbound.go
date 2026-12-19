@@ -186,6 +186,205 @@ type AccountPlanActivator interface {
 	ActivatePlan(ctx context.Context, req ActivatePlanRequest) (*ActivatePlanResult, error)
 }
 
+// ProvisionRequest is the shape login-ui posts to each non-identity
+// backend's POST /internal/provision endpoint per ADR-0033 §2. Four
+// required fields: the portfolio tenant_id (ADR-0034), the bundle
+// code the customer picked, the Stripe Checkout Session id that paid
+// for the bundle, and the customer's email for the welcome message.
+//
+// Idempotency key is (TenantID, BundleID, StripeSessionID) — a
+// replayed call converges on the existing row rather than minting a
+// second OAuth client. Each backend MUST honor this contract; see
+// architecture ADR-0005 (cutline) and ADR-0006 (holocron).
+type ProvisionRequest struct {
+	TenantID        string
+	BundleID        string
+	StripeSessionID string
+	Email           string
+}
+
+// ProvisionResponse is the generic shape the ServiceProvisioner
+// returns. Not every field is populated by every backend — cutline
+// returns OAuth client credentials + a plan tier; holocron
+// additionally carries the broker's wire endpoint and the resolved
+// quota profile; a future backend might return different metadata.
+// The aggregator (ADR-0033 §4) treats the fields as opaque metadata
+// to render in the dashboard.
+//
+// OAuthClientSecretCleartext is populated only on the fresh-
+// provisioning path (Created=true); the idempotent-replay path
+// omits it because the secret is shown exactly once per ADR-0013.
+type ProvisionResponse struct {
+	// ServiceID identifies the backend that handled the call. Set
+	// by the adapter from its own context — the HTTP response does
+	// not carry this field. Lets the aggregator route the response
+	// to the right dashboard tile without a separate map.
+	ServiceID string
+
+	// Created is true only on the insert path; false on idempotent
+	// replay. Lets the aggregator distinguish 201 from 200 without
+	// a timestamp sniff.
+	Created bool
+
+	// OAuth-client credentials — populated by cutline, holocron,
+	// and any future backend that mints via identity-platform-go's
+	// client-registry-service. Empty when the backend does not mint
+	// credentials (reserved for future metadata-only backends).
+	OAuthClientID              string
+	OAuthClientSecretCleartext string // one-time; empty on replay
+
+	// Backend-specific extras. Populated when the backend returns
+	// them; empty otherwise. Checked by the aggregator when
+	// rendering the per-service dashboard tile.
+	WireEndpoint string // holocron broker's wire endpoint
+	QuotaProfile string // holocron's resolved quota profile
+	PlanTier     string // cutline's plan_tier (free/developer/pro)
+}
+
+// SubscriptionEvent is the shape login-ui forwards to each backend's
+// POST /internal/subscription_event endpoint per ADR-0033 §4 (second
+// half). Carries exactly the fields each backend needs to drive its
+// own grace / 402 enforcement without re-parsing the full Stripe
+// event payload.
+//
+// Idempotency key is (StripeEventID, BundleID) — Stripe delivers
+// each event at least once, so a replay must converge on the same
+// outcome rather than double-updating the backend's subscription
+// state.
+type SubscriptionEvent struct {
+	// TenantID is the portfolio tenant root (ADR-0034) the event
+	// applies to. Looked up from the per-session subscription store
+	// in the aggregator before dispatch.
+	TenantID string
+
+	// BundleID is the specific bundle this forwarder is responsible
+	// for. The aggregator fans out one Dispatch call per bundle_id
+	// present on the subscription at event time, so each backend
+	// sees only its own bundle.
+	BundleID string
+
+	// StripeEventID + StripeEventType carry the event envelope so
+	// the backend can idempotency-key on StripeEventID + log the
+	// action with the event type the dashboard shows.
+	StripeEventID   string
+	StripeEventType string
+
+	// StripeSubscriptionID lets the backend correlate with its own
+	// subscription row. Empty on events that are not subscription-
+	// scoped (today none — every forwarded type is).
+	StripeSubscriptionID string
+
+	// StripeInvoiceID is populated on invoice.* events. Empty on
+	// customer.subscription.* events.
+	StripeInvoiceID string
+
+	// SubscriptionStatus is the subscription's status at event time
+	// ("active", "past_due", "canceled", "unpaid", etc.). Drives
+	// each backend's grace logic directly; the backend does not
+	// have to parse Stripe's object shape.
+	SubscriptionStatus string
+}
+
+// SubscriptionEventForwarder is the generic port for calling a
+// non-identity backend's POST /internal/subscription_event endpoint
+// per ADR-0033 §4. Implementations live under the same package as
+// each ServiceProvisioner — one adapter satisfies both ports
+// because every backend accepts both call shapes with the same
+// trust-boundary semantics (JWT via identity-platform-go issuer).
+//
+// Idempotency contract: Dispatch MUST be safe to retry with the
+// same SubscriptionEvent — the second call is a no-op on the
+// backend side (identified by StripeEventID + BundleID). This
+// keeps the aggregator's fan-out loop simple: on partial failure
+// the whole lifecycle event replay re-fires every forwarder, and
+// the ones that succeeded the first time converge rather than
+// double-apply.
+type SubscriptionEventForwarder interface {
+	// ServiceID returns the stable identifier for the backend
+	// this forwarder targets ("cutline", "holocron", …). Matches
+	// the ServiceProvisioner.ServiceID() of the same adapter.
+	ServiceID() string
+
+	// Dispatch POSTs the event to the backend's
+	// /internal/subscription_event endpoint. A nil error means the
+	// backend accepted or idempotently no-opped the event.
+	// Backend-returned BadRequest / NotFound bubble up as
+	// apperrors; infrastructure failures are wrapped as Internal.
+	Dispatch(ctx context.Context, event SubscriptionEvent) error
+}
+
+// ServiceProvisioner is the generic port for calling a non-identity
+// backend's POST /internal/provision endpoint per ADR-0033 §2.
+// Implementations live under internal/adapters/outbound/<service>service/;
+// the aggregator holds a map[string]ServiceProvisioner keyed on the
+// bundle-id prefix (cutline-*, holocron-*, …) and dispatches.
+//
+// Idempotency contract: Provision MUST be safe to retry with the
+// same ProvisionRequest triple; the second call returns Created=false
+// and omits the one-time secret so the aggregator's retry loop
+// converges without minting duplicate OAuth clients.
+type ServiceProvisioner interface {
+	// ServiceID returns the stable identifier for the backend this
+	// provisioner targets ("cutline", "holocron", …). Used by the
+	// aggregator to tag ProvisionResponse before handing to the
+	// dashboard.
+	ServiceID() string
+
+	// Provision calls POST /internal/provision on the backend.
+	// A nil error with Created=false is the idempotent-replay path.
+	// Backend-returned BadRequest / NotFound bubble up as
+	// apperrors; infrastructure failures are wrapped as Internal.
+	Provision(ctx context.Context, req ProvisionRequest) (*ProvisionResponse, error)
+}
+
+// OpenStripeSessionRequest carries the inputs the aggregator hands
+// to the Stripe adapter when opening a per-tenant subscription
+// Checkout Session (ADR-0033 §4). TenantID becomes the session's
+// client_reference_id so the webhook can join back to the pending
+// record without a separate metadata lookup.
+type OpenStripeSessionRequest struct {
+	TenantID   string
+	Email      string
+	LineItems  []StripeLineItem // one per selected bundle
+	SuccessURL string
+	CancelURL  string
+}
+
+// StripeLineItem is the login-ui projection of one Stripe Subscription
+// line item. PriceID resolves per bundle from a config-time
+// BundlePriceMap; Quantity is 1 for every current bundle shape.
+// BundleID is carried for audit / webhook-fanout routing even though
+// Stripe itself keys on PriceID.
+type StripeLineItem struct {
+	PriceID  string
+	Quantity int64
+	BundleID string
+}
+
+// StripeSession is the trimmed shape the aggregator persists after a
+// successful OpenSession call. URL is the hosted Checkout URL the
+// handler redirects the user to.
+type StripeSession struct {
+	ID  string
+	URL string
+}
+
+// StripeSubscriptionOwner is the outbound port for managing the
+// per-tenant Stripe Subscription Checkout flow (ADR-0033 §3).
+//
+// Scope for this port in the first delivery is opening the Checkout
+// Session; mutating line items (plan changes in ADR-0033 Phase 3)
+// comes later. Keeping the surface narrow lets the Stripe adapter
+// ship small and the aggregator unit-test with a fake.
+type StripeSubscriptionOwner interface {
+	// OpenSession creates a Stripe Checkout Session in
+	// mode=subscription with one line item per selected bundle.
+	// Returns the session id (persisted on the pending-provisioning
+	// record) + the hosted Checkout URL (the handler redirects the
+	// user to it).
+	OpenSession(ctx context.Context, req OpenStripeSessionRequest) (*StripeSession, error)
+}
+
 // ActiveAccountStore is the outbound port for reading and writing the
 // user's currently-selected account preference (E7-S3d). Backed by
 // identity-service GET/PUT /users/{id}/active-account (E7-S3a).

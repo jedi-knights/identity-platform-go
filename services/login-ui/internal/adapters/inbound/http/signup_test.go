@@ -207,7 +207,7 @@ func TestNewRouter_SignUpRoutesReachable(t *testing.T) {
 	reg := &fakeRegistrar{resp: &ports.RegisterResult{UserID: "u-1"}}
 	logger := logging.New(logging.Config{Output: io.Discard})
 	h := authhttp.NewHandler(nil, nil, logger).WithRegistrar(reg)
-	router := authhttp.NewRouter(h, logger)
+	router := authhttp.NewRouter(h, logger, nil)
 
 	// GET
 	req := httptest.NewRequest(http.MethodGet, "/sign-up", nil)

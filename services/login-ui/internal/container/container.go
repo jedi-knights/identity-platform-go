@@ -25,6 +25,7 @@ import (
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/config"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/observability"
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/ports"
+	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/usecase/checkout"
 )
 
 // New constructs and bootstraps a platform.Container wired with every
@@ -58,6 +59,18 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, seatListerProvider)
 	platform.Register(c, activeAccountStoreProvider)
 	platform.Register(c, planActivatorProvider)
+	platform.Register(c, stripeOwnerProvider)
+	platform.Register(c, cutlineProvisionerProvider)
+	platform.Register(c, holocronProvisionerProvider)
+	platform.Register(c, entitlementsProvisionerProvider)
+	platform.Register(c, bundlePricesProvider)
+	platform.Register(c, portalCatalogProvider)
+	platform.Register(c, pendingStoreProvider)
+	platform.Register(c, subscriptionStoreProvider)
+	platform.Register(c, dispatcherProvider)
+	platform.Register(c, forwarderDispatcherProvider)
+	platform.Register(c, aggregatorProvider)
+	platform.Register(c, stripeWebhookHandlerProvider)
 	platform.Register(c, handlerProvider)
 
 	if err := c.Bootstrap(ctx); err != nil {
@@ -79,6 +92,8 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 	registrar, _ := platform.Resolve[ports.UserRegistrar](ctx, c)
 	passwordReset, _ := platform.Resolve[ports.PasswordResetter](ctx, c)
 	planActivator, _ := platform.Resolve[ports.AccountPlanActivator](ctx, c)
+	aggregator, _ := platform.Resolve[*checkout.Aggregator](ctx, c)
+	portalCatalog, _ := platform.Resolve[*inboundhttp.PortalCatalog](ctx, c)
 	h := inboundhttp.NewHandler(userAuth, codeIssuer, logger).
 		WithAudit(emitter, "login-ui").
 		WithDeviceDecider(deviceDecider).
@@ -91,6 +106,12 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 	}
 	if planActivator != nil {
 		h = h.WithPlanActivator(planActivator)
+	}
+	if aggregator != nil {
+		h = h.WithPortalAggregator(aggregator)
+	}
+	if portalCatalog != nil {
+		h = h.WithPortalCatalog(portalCatalog)
 	}
 	// Both ports must resolve to enable the E7-S3d switcher; unwiring
 	// either surfaces as a 503 on /accounts.
