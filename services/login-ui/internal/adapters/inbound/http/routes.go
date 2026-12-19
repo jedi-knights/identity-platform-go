@@ -35,6 +35,7 @@ func NewRouter(h *Handler, logger logging.Logger, stripeWebhook http.Handler) ht
 	mux.HandleFunc("GET /billing/return", h.ReturnGet)
 	mux.HandleFunc("GET /portal/plans", h.PortalPlansGet)
 	mux.HandleFunc("POST /portal/checkout", h.PortalCheckoutPost)
+	mux.HandleFunc("GET /portal/dashboard", h.PortalDashboardGet)
 	mux.HandleFunc("GET /accounts", h.AccountsGet)
 	mux.HandleFunc("POST /accounts", h.AccountsPost)
 	if stripeWebhook != nil {

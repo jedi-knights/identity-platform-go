@@ -46,6 +46,16 @@ var plansTemplate = template.Must(template.ParseFS(templateFS, "templates/plans.
 // expected to run both during the ADR-0033 transition window.
 var portalPlansTemplate = template.Must(template.ParseFS(templateFS, "templates/portal-plans.html"))
 
+// portalDashboardTemplate renders the ADR-0033 Phase 2 metered-usage
+// dashboard. The template's FormatCentsUSD call resolves against the
+// FuncMap registered here so the template stays presentation-only —
+// no cents-to-dollars math inside the HTML. A future multi-currency
+// variant adds a second formatter; the current single-currency scope
+// matches Lago's "one currency per customer" invariant.
+var portalDashboardTemplate = template.Must(template.New("portal-dashboard.html").
+	Funcs(template.FuncMap{"formatCentsUSD": FormatCentsUSD}).
+	ParseFS(templateFS, "templates/portal-dashboard.html"))
+
 // accountsTemplate renders the E7-S3d account switcher.
 var accountsTemplate = template.Must(template.ParseFS(templateFS, "templates/accounts.html"))
 
@@ -123,6 +133,13 @@ type Handler struct {
 	// service at request time, because the Stripe price_id tied to
 	// each bundle is a deploy-time constant.
 	portalCatalog *PortalCatalog
+
+	// usageReader backs the ADR-0033 Phase 2 GET /portal/dashboard
+	// route. Nil = the route serves 503 so deployments that have not
+	// seeded Lago billable metrics (ADR-0006 §4) see the gap cleanly.
+	// The Lago-backed implementation lives in
+	// internal/adapters/outbound/lago/usage_reader.go.
+	usageReader ports.UsageReader
 }
 
 // WithAllowedReturnHosts configures the E5-S4 return-URL validator from

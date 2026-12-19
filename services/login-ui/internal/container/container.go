@@ -71,6 +71,7 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, forwarderDispatcherProvider)
 	platform.Register(c, aggregatorProvider)
 	platform.Register(c, stripeWebhookHandlerProvider)
+	platform.Register(c, usageReaderProvider)
 	platform.Register(c, handlerProvider)
 
 	if err := c.Bootstrap(ctx); err != nil {
@@ -94,6 +95,7 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 	planActivator, _ := platform.Resolve[ports.AccountPlanActivator](ctx, c)
 	aggregator, _ := platform.Resolve[*checkout.Aggregator](ctx, c)
 	portalCatalog, _ := platform.Resolve[*inboundhttp.PortalCatalog](ctx, c)
+	usageReader, _ := platform.Resolve[ports.UsageReader](ctx, c)
 	h := inboundhttp.NewHandler(userAuth, codeIssuer, logger).
 		WithAudit(emitter, "login-ui").
 		WithDeviceDecider(deviceDecider).
@@ -101,24 +103,76 @@ func handlerProvider(ctx context.Context, c *platform.Container) (*inboundhttp.H
 		WithPasswordReset(passwordReset).
 		WithClientIPHeader(cfg.Server.ClientIPHeader).
 		WithAllowedReturnHosts(cfg.Billing.AllowedReturnHosts)
-	if billing != nil {
-		h = h.WithBilling(billing, cfg.Billing.SuccessURL, cfg.Billing.CancelURL)
-	}
-	if planActivator != nil {
-		h = h.WithPlanActivator(planActivator)
-	}
-	if aggregator != nil {
-		h = h.WithPortalAggregator(aggregator)
-	}
-	if portalCatalog != nil {
-		h = h.WithPortalCatalog(portalCatalog)
-	}
+	h = applyOptionalHandlerDeps(h, handlerOptionalDeps{
+		billing:       billing,
+		billingCfg:    cfg.Billing,
+		planActivator: planActivator,
+		aggregator:    aggregator,
+		portalCatalog: portalCatalog,
+		usageReader:   usageReader,
+		seats:         seats,
+		activeAccount: activeAccount,
+	})
+	return h, nil
+}
+
+// handlerOptionalDeps groups the optional-dep slots on *Handler so
+// applyOptionalHandlerDeps can thread them through the chain setters
+// without exploding handlerProvider's gocyclo budget. Each field maps
+// 1:1 to a With* setter; a nil slot leaves the handler untouched and
+// the owning route degrades to 503 per the documented posture.
+type handlerOptionalDeps struct {
+	billing       ports.BillingClient
+	billingCfg    config.BillingConfig
+	planActivator ports.AccountPlanActivator
+	aggregator    *checkout.Aggregator
+	portalCatalog *inboundhttp.PortalCatalog
+	usageReader   ports.UsageReader
+	seats         ports.SeatLister
+	activeAccount ports.ActiveAccountStore
+}
+
+// applyOptionalHandlerDeps threads every optional dependency through
+// the handler's chain setters. Extracted from handlerProvider so each
+// new optional port costs one field + one if, not another branch on
+// the provider's gocyclo budget.
+func applyOptionalHandlerDeps(h *inboundhttp.Handler, deps handlerOptionalDeps) *inboundhttp.Handler {
+	h = applyBillingHandlerDeps(h, deps)
+	h = applyPortalHandlerDeps(h, deps)
 	// Both ports must resolve to enable the E7-S3d switcher; unwiring
 	// either surfaces as a 503 on /accounts.
-	if seats != nil && activeAccount != nil {
-		h = h.WithAccounts(seats, activeAccount)
+	if deps.seats != nil && deps.activeAccount != nil {
+		h = h.WithAccounts(deps.seats, deps.activeAccount)
 	}
-	return h, nil
+	return h
+}
+
+// applyBillingHandlerDeps wires the Lago-era billing + plan-activator
+// slots. Split from applyOptionalHandlerDeps so each helper stays flat
+// on gocyclo even as new optional ports land.
+func applyBillingHandlerDeps(h *inboundhttp.Handler, deps handlerOptionalDeps) *inboundhttp.Handler {
+	if deps.billing != nil {
+		h = h.WithBilling(deps.billing, deps.billingCfg.SuccessURL, deps.billingCfg.CancelURL)
+	}
+	if deps.planActivator != nil {
+		h = h.WithPlanActivator(deps.planActivator)
+	}
+	return h
+}
+
+// applyPortalHandlerDeps wires the ADR-0033 portal-era slots
+// (aggregator, catalog, usage reader). Mirrors applyBillingHandlerDeps.
+func applyPortalHandlerDeps(h *inboundhttp.Handler, deps handlerOptionalDeps) *inboundhttp.Handler {
+	if deps.aggregator != nil {
+		h = h.WithPortalAggregator(deps.aggregator)
+	}
+	if deps.portalCatalog != nil {
+		h = h.WithPortalCatalog(deps.portalCatalog)
+	}
+	if deps.usageReader != nil {
+		h = h.WithUsageReader(deps.usageReader)
+	}
+	return h
 }
 
 // seatListerProvider wires the entitlements-service adapter for the
@@ -185,6 +239,19 @@ func deviceDeciderProvider(ctx context.Context, c *platform.Container) (ports.De
 // is the documented degradation path for environments that have not yet
 // stood up Lago.
 func billingClientProvider(ctx context.Context, c *platform.Container) (ports.BillingClient, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	if cfg.Billing.LagoURL == "" || cfg.Billing.LagoAPIKey == "" {
+		return nil, nil //nolint:nilnil // documented degradation path
+	}
+	httpClient := platform.MustResolve[*http.Client](ctx, c)
+	return lago.New(cfg.Billing.LagoURL, cfg.Billing.LagoAPIKey, httpClient), nil
+}
+
+// usageReaderProvider wires the Lago usage reader (ADR-0033 Phase 2)
+// behind the /portal/dashboard route. Shares the same Lago knobs as
+// billingClientProvider — when either is unset the dashboard degrades
+// to 503, matching every other optional-dep gate.
+func usageReaderProvider(ctx context.Context, c *platform.Container) (ports.UsageReader, error) {
 	cfg := platform.MustResolve[*config.Config](ctx, c)
 	if cfg.Billing.LagoURL == "" || cfg.Billing.LagoAPIKey == "" {
 		return nil, nil //nolint:nilnil // documented degradation path
