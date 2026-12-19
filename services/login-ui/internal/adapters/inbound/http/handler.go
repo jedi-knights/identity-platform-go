@@ -100,6 +100,13 @@ type Handler struct {
 	// treats "no validator wired" as "reject everything and fall back
 	// to billingSuccessURL".
 	returnValidator *returnURLValidator
+
+	// portalOpener backs the ADR-0033 unified portal POST /portal/checkout
+	// path. Nil = the portal route serves 503 so environments that still
+	// run the single-plan /billing/checkout flow degrade visibly rather
+	// than 500ing. The aggregator ships in internal/usecase/checkout and
+	// satisfies the interface structurally.
+	portalOpener PortalCheckoutOpener
 }
 
 // WithAllowedReturnHosts configures the E5-S4 return-URL validator from
