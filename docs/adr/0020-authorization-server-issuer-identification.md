@@ -68,9 +68,36 @@ No new RFC 8414 field. `issuer` already exists in the discovery document (RFC 84
 - **Add `iss` only to the error-redirect path auth-server owns directly, skip the login-ui success path.** Rejected — RFC 9207 §2 requires `iss` on *every* authorization response, and the success response is the one a legitimate client actually needs to check on the happy path. Protecting only the error path leaves the attack live for exactly the response a real client cares about most.
 - **Add a new dedicated `AUTH_ISSUER_ID` config var instead of reusing `cfg.JWT.Issuer`.** Rejected — `cfg.JWT.Issuer` is already the AS's identity everywhere else (JWT `iss` claim, RFC 8414 `issuer` field). A second config knob for the same concept invites drift between the two if an operator only updates one.
 
+## Amendment — RFC 9207 iss sourced from OIDCIssuer, not JWT.Issuer
+
+**Date**: 2026-12-20
+
+The original "Decision" above threads `cfg.JWT.Issuer` into the authorization-response `iss`. That reasoning assumed `cfg.JWT.Issuer` was also the value served as the discovery document's `issuer` field — which was true when this ADR was written. ADR-0010 subsequently split the two: `cfg.JWT.OIDCIssuer` (a URL) now drives the OIDC discovery document's `issuer`, while `cfg.JWT.Issuer` (defaulting to the literal `"identity-platform"`) remained the token-claim `iss`.
+
+That split made the original wiring silently spec-non-compliant. RFC 9207 §2 requires the response `iss` to equal the authorization server's issuer identifier defined in RFC 8414 §2 — i.e. the discovery document's `issuer` field, which a strict RFC-compliant client (`oauth4webapi`, used by Auth.js v5) reads from `/.well-known/openid-configuration`. With the current defaults, auth-server emitted `iss=identity-platform` (a non-URL string) while the OIDC discovery doc advertised `issuer=https://<OIDCIssuer>`. Any client validating per spec rejects the response with an `unexpected "iss" value` error.
+
+The fix: `authorizeConfigFor` in `container.go` now sets `Issuer: cfg.JWT.OIDCIssuer` (not `cfg.JWT.Issuer`). The token-claim `iss` (JWT.Issuer) stays what it is; the two values are conceptually different and the platform already configures them separately.
+
+### Wire format (corrected)
+
+```
+GET https://client.example/callback?code=abc123&state=xyz&iss=https%3A%2F%2Fissuer.example.com
+```
+
+The `iss` value is whatever the OIDC discovery document advertises as `issuer`.
+
+### When OIDC is disabled
+
+`cfg.JWT.OIDCIssuer` empty ⇒ OIDC mode is off, no OIDC discovery document is served, and the authorization response omits `iss` entirely (unchanged "omit-when-empty" behaviour, now driven by OIDCIssuer instead of JWT.Issuer). Operators running non-OIDC deployments who still want RFC 9207 protection should set `AUTH_JWT_OIDC_ISSUER` even if they do not emit ID tokens — the value is used only as the AS identifier in discovery and in the `iss` response parameter.
+
+### Known adjacent issue (not part of this change)
+
+The RFC 8414 `/.well-known/oauth-authorization-server` metadata document still sources its `issuer` field from `cfg.JWT.Issuer`, producing `"issuer": "identity-platform"` — a non-URL value that violates RFC 8414 §2's requirement that `issuer` be an `https://` URL. No current integration consumes that endpoint (every current client uses OIDC discovery), so this amendment does not touch it; a follow-up aligning the oauth-authorization-server document's `issuer` with `OIDCIssuer` closes that gap.
+
 ## References
 
 - [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://datatracker.ietf.org/doc/html/rfc9207)
 - [RFC 6749 §4.1.2.1 — Authorization Response](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2.1)
+- [ADR-0010 — OpenID Connect Core 1.0](0010-oidc-core.md)
 - [ADR-0011 — Login-UI Service and the Login-Challenge Handoff](0011-login-ui-service.md)
 - [ADR-0012 — Authorization Server Metadata](0012-authorization-server-metadata.md)

@@ -785,9 +785,25 @@ func authorizeConfigFor(
 		ChallengeTTL:    time.Duration(cfg.LoginChallenge.TTLSeconds) * time.Second,
 		AuthCodeIssuer:  codeIssuer,
 		IssueCodeBearer: cfg.LoginUI.ServiceToken,
-		Issuer:          cfg.JWT.Issuer,
-		PARRepo:         parRepo,
-		PARTTL:          time.Duration(cfg.PAR.TTLSeconds) * time.Second,
+		// RFC 9207 §2 requires the iss response parameter to equal the
+		// authorization server's issuer identifier defined in RFC 8414 §2
+		// — i.e. the `issuer` field of the discovery document, which a
+		// strict RFC-compliant client (oauth4webapi, used by Auth.js,
+		// panda-auth, …) reads from /.well-known/openid-configuration.
+		// That field is sourced from JWT.OIDCIssuer (see the metadata
+		// builder below), not JWT.Issuer. ADR-0020 predates the split of
+		// OIDCIssuer from JWT.Issuer; reading from OIDCIssuer here keeps
+		// the iss on authorization responses aligned with whatever the
+		// discovery doc advertises, regardless of the (separate) JWT
+		// `iss` token-claim value.
+		//
+		// When OIDCIssuer is empty (OIDC disabled), `iss` is omitted
+		// from the authorization response — spec-compliant, and the
+		// same omit-when-empty shape every other optional response
+		// parameter uses.
+		Issuer:  cfg.JWT.OIDCIssuer,
+		PARRepo: parRepo,
+		PARTTL:  time.Duration(cfg.PAR.TTLSeconds) * time.Second,
 	}
 }
 
