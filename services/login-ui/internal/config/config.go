@@ -31,6 +31,20 @@ type Config struct {
 // prices) is unset, the portal routes degrade to 503 and the legacy
 // single-plan /billing/checkout path keeps working.
 type PortalConfig struct {
+	// BasePath is the URL prefix every login-ui route lives under
+	// when the apex path mount is active. Empty default ("") preserves
+	// the pre-apex-mount behavior — every template href and generated
+	// URL is unchanged. At apex cutover flip to "/portal" so routes
+	// become "/portal/sign-in", "/portal/billing/plans", etc. Threaded
+	// through the template funcmap, the Go URL builders
+	// (plansRedirectURL, billingPortalHref), the reset-challenge
+	// cookie Path, and an http.StripPrefix wrap at the composition
+	// root. Sourced from LOGIN_UI_PORTAL_BASE_PATH.
+	//
+	// See jedi-knights/architecture docs/portal-on-apex.md for the
+	// Phase 1 trajectory this field implements.
+	BasePath string `mapstructure:"base_path"`
+
 	// StripeSecretKey is the sk_... secret used to open Checkout
 	// Sessions. Required to enable the portal; empty = portal
 	// degrades to 503. Sourced from LOGIN_UI_PORTAL_STRIPE_SECRET_KEY.
@@ -249,6 +263,15 @@ type ServerConfig struct {
 	// rate limiting. Leave empty unless that proxy overwrites the header, or
 	// callers could spoof it. LOGIN_UI_SERVER_CLIENT_IP_HEADER.
 	ClientIPHeader string `mapstructure:"client_ip_header"`
+
+	// SessionCookieDomain stamps the Domain attribute on cookies that
+	// need to be readable across the apex (reset-challenge today,
+	// future session cookies). Empty = browser default (origin-scoped),
+	// which is correct under the standalone jk-login-ui.fly.dev deploy.
+	// At apex cutover flip to "jedi-knights.tech" so the portal's
+	// cookies work under the gateway path mount. Sourced from
+	// LOGIN_UI_SERVER_SESSION_COOKIE_DOMAIN.
+	SessionCookieDomain string `mapstructure:"session_cookie_domain"`
 }
 
 // LogConfig holds structured logging configuration.

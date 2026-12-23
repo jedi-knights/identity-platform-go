@@ -10,7 +10,7 @@
   <p data-testid="message">{{.Message}}</p>
   {{else}}
   {{if .Error}}<p role="alert" data-testid="error">{{.Error}}</p>{{end}}
-  <form method="POST" action="/device">
+  <form method="POST" action="{{ path "/device" }}">
     <label>Code <input type="text" name="user_code" value="{{.UserCode}}" required></label>
     <label>Email <input type="email" name="email" autocomplete="username"></label>
     <label>Password <input type="password" name="password" autocomplete="current-password"></label>

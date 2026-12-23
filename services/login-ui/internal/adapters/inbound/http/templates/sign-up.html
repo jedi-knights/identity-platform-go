@@ -3,7 +3,7 @@
 <h1>Create your account</h1>
 <p class="lede">You'll pick a plan on the next screen.</p>
 {{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
-<form method="POST" action="/sign-up" data-testid="sign-up-form" class="form">
+<form method="POST" action="{{ path "/sign-up" }}" data-testid="sign-up-form" class="form">
   <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
   <input type="hidden" name="login_challenge" value="{{.LoginChallenge}}">
   <div class="field">
@@ -22,6 +22,6 @@
   <button type="submit" data-testid="submit" class="primary">Create account</button>
 </form>
 <div class="links">
-  <p>Already have an account? <a href="/sign-in" data-testid="link-signin">Sign in</a>.</p>
+  <p>Already have an account? <a href="{{ path "/sign-in" }}" data-testid="link-signin">Sign in</a>.</p>
 </div>
 {{end}}

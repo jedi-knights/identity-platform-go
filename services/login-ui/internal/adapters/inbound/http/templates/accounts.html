@@ -108,7 +108,7 @@
           {{ if eq .AccountID $.ActiveAccountID }}
             <span class="active-marker">Current</span>
           {{ else }}
-            <form method="post" action="/accounts?subject={{ $.Subject }}">
+            <form method="post" action="{{ path "/accounts" }}?subject={{ $.Subject }}">
               <input type="hidden" name="active_account_id" value="{{ .AccountID }}">
               <button type="submit">Switch to this account</button>
             </form>

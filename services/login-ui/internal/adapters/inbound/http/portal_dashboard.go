@@ -100,7 +100,7 @@ func (h *Handler) billingPortalHref(tenantID string) string {
 	if h.billing == nil {
 		return ""
 	}
-	return "/billing/portal?subject=" + url.QueryEscape(tenantID)
+	return urlPrefix + "/billing/portal?subject=" + url.QueryEscape(tenantID)
 }
 
 // renderPortalDashboard writes the template response. Logs on

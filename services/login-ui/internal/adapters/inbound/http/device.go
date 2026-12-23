@@ -11,7 +11,9 @@ import (
 
 // deviceTemplate renders the RFC 8628 device verification page (ADR-0022).
 // Parsed once at init for the same reason as signInTemplate.
-var deviceTemplate = template.Must(template.ParseFS(templateFS, "templates/device.html"))
+var deviceTemplate = template.Must(template.New("device.html").
+	Funcs(portalFuncs).
+	ParseFS(templateFS, "templates/device.html"))
 
 // deviceView is the data the device template renders against.
 type deviceView struct {

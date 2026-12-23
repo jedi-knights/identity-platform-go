@@ -143,7 +143,7 @@ func plansRedirectURL(result *ports.RegisterResult, returnTo, loginChallenge str
 	if loginChallenge != "" {
 		q.Set("login_challenge", loginChallenge)
 	}
-	return "/billing/plans?" + q.Encode()
+	return urlPrefix + "/billing/plans?" + q.Encode()
 }
 
 // signUpWired guards both routes so the handler degrades gracefully

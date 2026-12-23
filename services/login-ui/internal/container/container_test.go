@@ -58,7 +58,7 @@ func forgotPasswordStatus(t *testing.T, cfg *config.Config) int {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil)
+	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil, "")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/forgot-password", nil))
 	return rec.Code
@@ -89,7 +89,7 @@ func portalCheckoutStatus(t *testing.T, cfg *config.Config, body string) int {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil)
+	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil, "")
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", stringReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -150,7 +150,7 @@ func portalPlansStatus(t *testing.T, cfg *config.Config) int {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil)
+	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil, "")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/portal/plans", nil))
 	return rec.Code
