@@ -14,14 +14,14 @@
 # login-challenge handoff (ADR-0011). Both paths carry `iss`.
 Feature: Authorization Server Issuer Identification
 
-  @topology:auth-client-registry
+  @topology:auth-client-registry-oidc
   Scenario: An authorize-time parameter error redirect includes the issuer
     Given a registered confidential OAuth client with scopes "read", grant type "authorization_code", and redirect_uri "https://example.com/callback"
     And the client generates a PKCE code_verifier and code_challenge
     When the client starts an authorization_code flow with redirect_uri "https://example.com/callback" and scope "admin"
     Then the response status is 302
     And the redirect Location's "error" query parameter is "invalid_scope"
-    And the redirect Location's "iss" query parameter is "identity-platform"
+    And the redirect Location's "iss" query parameter is "https://acceptance-test.identity-platform.local"
 
   @topology:login-challenge-handoff-e2e
   Scenario: A real sign-in's redirect back to the relying party includes the issuer
@@ -33,4 +33,4 @@ Feature: Authorization Server Issuer Identification
     When the user signs in through login-ui with email "iss-e2e@example.com" and password "correct-horse-battery-staple"
     Then the response status is 302
     And the redirect captures "code" and "state"
-    And the redirect Location's "iss" query parameter is "identity-platform"
+    And the redirect Location's "iss" query parameter is "https://acceptance-test.identity-platform.local"
