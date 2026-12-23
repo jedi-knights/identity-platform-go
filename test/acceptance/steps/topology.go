@@ -572,6 +572,12 @@ func startAuthServerForHandoffE2E(ctx context.Context, port int, clientRegistryU
 		"AUTH_CLIENT_REGISTRY_URL=" + clientRegistryURL,
 		"AUTH_LOGIN_UI_URL=" + loginUIBaseURL,
 		"AUTH_LOGIN_UI_SERVICE_TOKEN=" + loginUIAuthServerServiceToken,
+		// OIDC enabled so auth-server emits the RFC 9207 iss query
+		// parameter on authorization-code redirects (ADR-0020,
+		// amended by #321). Without this the handoff-e2e topology
+		// omits iss and issuer_identification.feature's second
+		// scenario fails.
+		"AUTH_JWT_OIDC_ISSUER=" + oidcIssuer,
 	})
 }
 
