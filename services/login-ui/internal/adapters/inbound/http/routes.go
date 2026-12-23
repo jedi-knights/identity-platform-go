@@ -47,9 +47,15 @@ func NewRouter(h *Handler, logger logging.Logger, stripeWebhook http.Handler, ba
 	mux.HandleFunc("POST /billing/checkout", h.CheckoutPost)
 	mux.HandleFunc("GET /billing/portal", h.PortalGet)
 	mux.HandleFunc("GET /billing/return", h.ReturnGet)
-	mux.HandleFunc("GET /portal/plans", h.PortalPlansGet)
-	mux.HandleFunc("POST /portal/checkout", h.PortalCheckoutPost)
-	mux.HandleFunc("GET /portal/dashboard", h.PortalDashboardGet)
+	// ADR-0033 portal flow routes mount at bare paths. When basePath is
+	// "/portal" (the apex path mount), the StripPrefix wrap below maps
+	// external /portal/plans → /plans, /portal/checkout → /checkout,
+	// /portal/dashboard → /dashboard — preserving the trajectory's
+	// user-facing URL shape (jedi-knights.tech/portal/dashboard, not
+	// /portal/portal/dashboard).
+	mux.HandleFunc("GET /plans", h.PortalPlansGet)
+	mux.HandleFunc("POST /checkout", h.PortalCheckoutPost)
+	mux.HandleFunc("GET /dashboard", h.PortalDashboardGet)
 	mux.HandleFunc("GET /accounts", h.AccountsGet)
 	mux.HandleFunc("POST /accounts", h.AccountsPost)
 	if stripeWebhook != nil {

@@ -57,7 +57,7 @@ func sampleSummary() *ports.UsageSummary {
 func TestPortalDashboardGet_NoReaderReturns503(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger())
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -69,7 +69,7 @@ func TestPortalDashboardGet_NoReaderReturns503(t *testing.T) {
 func TestPortalDashboardGet_MissingTenantReturns400(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(&fakeUsageReader{})
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -82,7 +82,7 @@ func TestPortalDashboardGet_RendersUsageTotals(t *testing.T) {
 	reader := &fakeUsageReader{summary: sampleSummary()}
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -108,7 +108,7 @@ func TestPortalDashboardGet_EmptySummaryRendersEmptyState(t *testing.T) {
 	reader := &fakeUsageReader{summary: &ports.UsageSummary{TenantID: "t-1"}}
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -122,7 +122,7 @@ func TestPortalDashboardGet_ReaderErrorReturns500(t *testing.T) {
 	reader := &fakeUsageReader{err: errors.New("lago down")}
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -138,7 +138,7 @@ func TestPortalDashboardGet_BillingWired_RendersManageBillingLink(t *testing.T) 
 		WithUsageReader(reader).
 		WithBilling(billing, "https://unused/success", "https://unused/cancel")
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t+1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t+1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 
@@ -160,7 +160,7 @@ func TestPortalDashboardGet_BillingNil_HidesManageBillingLink(t *testing.T) {
 	reader := &fakeUsageReader{summary: sampleSummary()}
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/dashboard?tenant=t-1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
 	rec := httptest.NewRecorder()
 	h.PortalDashboardGet(rec, req)
 

@@ -54,7 +54,7 @@ func TestPortalCheckoutPost_RedirectsToStripe(t *testing.T) {
 	form.Add("bundle_ids", "cutline-tier-2")
 	form.Add("bundle_ids", "holocron-starter")
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 
@@ -89,7 +89,7 @@ func TestPortalCheckoutPost_CommaSeparatedBundleIDs(t *testing.T) {
 	form.Set("email", "buyer@example.test")
 	form.Set("bundle_ids", "cutline-tier-2, holocron-starter ,mcp-nwsl-t1")
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 
@@ -121,7 +121,7 @@ func TestPortalCheckoutPost_OverrideURLs(t *testing.T) {
 	form.Set("success_url", "https://override.test/s")
 	form.Set("cancel_url", "https://override.test/c")
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 
@@ -141,7 +141,7 @@ func TestPortalCheckoutPost_OverrideURLs(t *testing.T) {
 func TestPortalCheckoutPost_NotWiredReturns503(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger())
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(""))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(""))
 	rec := httptest.NewRecorder()
 
 	h.PortalCheckoutPost(rec, req)
@@ -193,7 +193,7 @@ func TestPortalCheckoutPost_MissingFieldsReturn400(t *testing.T) {
 				WithBilling(nil, "https://example.test/s", "https://example.test/c").
 				WithPortalAggregator(opener)
 
-			req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(tc.form.Encode()))
+			req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(tc.form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			rec := httptest.NewRecorder()
 
@@ -223,7 +223,7 @@ func TestPortalCheckoutPost_MissingURLsReturn400(t *testing.T) {
 	form.Set("email", "buyer@example.test")
 	form.Add("bundle_ids", "cutline-tier-2")
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 
@@ -248,7 +248,7 @@ func TestPortalCheckoutPost_AggregatorErrorReturns500(t *testing.T) {
 	form.Set("email", "buyer@example.test")
 	form.Add("bundle_ids", "cutline-tier-2")
 
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", strings.NewReader(form.Encode()))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 

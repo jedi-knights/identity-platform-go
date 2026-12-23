@@ -91,7 +91,7 @@ func portalCheckoutStatus(t *testing.T, cfg *config.Config, body string) int {
 	}
 	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil, "")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/portal/checkout", stringReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/checkout", stringReader(body))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	router.ServeHTTP(rec, req)
 	return rec.Code
@@ -152,7 +152,7 @@ func portalPlansStatus(t *testing.T, cfg *config.Config) int {
 	}
 	router := inboundhttp.NewRouter(platform.MustResolve[*inboundhttp.Handler](ctx, c), logger, nil, "")
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/portal/plans", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/plans", nil))
 	return rec.Code
 }
 

@@ -35,7 +35,7 @@ func sampleCatalog() *authhttp.PortalCatalog {
 func TestPortalPlansGet_NoCatalogReturns503(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger())
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/plans", nil)
+	req := httptest.NewRequest(http.MethodGet, "/plans", nil)
 	rec := httptest.NewRecorder()
 	h.PortalPlansGet(rec, req)
 
@@ -47,7 +47,7 @@ func TestPortalPlansGet_NoCatalogReturns503(t *testing.T) {
 func TestPortalPlansGet_RendersCatalogGroupedByService(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithPortalCatalog(sampleCatalog())
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/plans?tenant=t-1&email=buyer@example.test&return_to=https://app.test/post", nil)
+	req := httptest.NewRequest(http.MethodGet, "/plans?tenant=t-1&email=buyer@example.test&return_to=https://app.test/post", nil)
 	rec := httptest.NewRecorder()
 	h.PortalPlansGet(rec, req)
 
@@ -65,13 +65,13 @@ func TestPortalPlansGet_RendersCatalogGroupedByService(t *testing.T) {
 	assertContains(t, body, `name="email" value="buyer@example.test"`)
 	assertContains(t, body, `name="return_to" value="https://app.test/post"`)
 	// The form posts to the portal-checkout route.
-	assertContains(t, body, `action="/portal/checkout"`)
+	assertContains(t, body, `action="/checkout"`)
 }
 
 func TestPortalPlansGet_EmptyCatalogRendersEmptyState(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithPortalCatalog(&authhttp.PortalCatalog{})
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/plans", nil)
+	req := httptest.NewRequest(http.MethodGet, "/plans", nil)
 	rec := httptest.NewRecorder()
 	h.PortalPlansGet(rec, req)
 
@@ -87,7 +87,7 @@ func TestPortalPlansGet_CheckboxesAreMultiSelect(t *testing.T) {
 	// regression here silently narrows the portal to single-pick.
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithPortalCatalog(sampleCatalog())
 
-	req := httptest.NewRequest(http.MethodGet, "/portal/plans", nil)
+	req := httptest.NewRequest(http.MethodGet, "/plans", nil)
 	rec := httptest.NewRecorder()
 	h.PortalPlansGet(rec, req)
 
