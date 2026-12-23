@@ -555,8 +555,10 @@ for developers but real users never receive anything. To deliver mail you need a
    ```
 
 3. **Point reset links at login-ui.** `IDENTITY_EMAIL_PASSWORD_RESET_URL_TEMPLATE` must be the
-   public URL of login-ui's `/reset-password` page with a `{{token}}` placeholder (already set
-   to `https://jk-login-ui.fly.dev/reset-password?token={{token}}` in `fly.identity-service.toml`).
+   public URL of login-ui's `/reset-password` page with a `{{token}}` placeholder (set
+   to `https://jedi-knights.tech/portal/reset-password?token={{token}}` in
+   `fly.identity-service.toml` — login-ui serves `/reset-password` at the `/portal/*` path
+   mount behind `jk-api-gateway`; see jedi-knights/architecture `docs/portal-on-apex.md`).
    login-ui also needs `LOGIN_UI_IDENTITY_SERVICE_URL` set, or `/forgot-password` and
    `/reset-password` return 503.
 
