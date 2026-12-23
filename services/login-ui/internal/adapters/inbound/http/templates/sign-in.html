@@ -3,7 +3,7 @@
 <h1>Sign in</h1>
 <p class="lede">Continue to the app you were signing in to.</p>
 {{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
-<form method="POST" action="/sign-in" data-testid="sign-in-form" class="form">
+<form method="POST" action="{{ path "/sign-in" }}" data-testid="sign-in-form" class="form">
   <input type="hidden" name="login_challenge" value="{{.LoginChallenge}}">
   <div class="field">
     <label for="email">Email</label>
@@ -16,7 +16,7 @@
   <button type="submit" data-testid="submit" class="primary">Sign in</button>
 </form>
 <div class="links">
-  {{if .ForgotPasswordEnabled}}<p><a href="/forgot-password{{if .LoginChallenge}}?login_challenge={{.LoginChallenge}}{{end}}" data-testid="link-forgot">Forgot your password?</a></p>{{end}}
-  <p>No account yet? <a href="/sign-up{{if .LoginChallenge}}?login_challenge={{.LoginChallenge}}{{end}}" data-testid="link-signup">Create one</a>.</p>
+  {{if .ForgotPasswordEnabled}}<p><a href="{{ path "/forgot-password" }}{{if .LoginChallenge}}?login_challenge={{.LoginChallenge}}{{end}}" data-testid="link-forgot">Forgot your password?</a></p>{{end}}
+  <p>No account yet? <a href="{{ path "/sign-up" }}{{if .LoginChallenge}}?login_challenge={{.LoginChallenge}}{{end}}" data-testid="link-signup">Create one</a>.</p>
 </div>
 {{end}}

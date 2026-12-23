@@ -16,8 +16,12 @@ import (
 // defines a "content" block that base.html renders into; execute the
 // shared "base" template by name to keep the top-level explicit.
 var (
-	forgotPasswordTemplate = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/forgot-password.html"))
-	resetPasswordTemplate  = template.Must(template.ParseFS(templateFS, "templates/base.html", "templates/reset-password.html"))
+	forgotPasswordTemplate = template.Must(template.New("base.html").
+				Funcs(portalFuncs).
+				ParseFS(templateFS, "templates/base.html", "templates/forgot-password.html"))
+	resetPasswordTemplate = template.Must(template.New("base.html").
+				Funcs(portalFuncs).
+				ParseFS(templateFS, "templates/base.html", "templates/reset-password.html"))
 )
 
 // forgotPasswordView is the data the forgot-password template renders.
@@ -304,9 +308,14 @@ func takeLoginChallenge(w http.ResponseWriter, r *http.Request) string {
 
 func challengeCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     resetChallengeCookie,
-		Value:    value,
-		Path:     "/reset-password",
+		Name:  resetChallengeCookie,
+		Value: value,
+		// Path tracks the mounted route; urlPrefix is "" under the
+		// standalone deploy (yielding "/reset-password") and "/portal"
+		// under the apex mount (yielding "/portal/reset-password") so
+		// the cookie stays scoped to the handler that reads it.
+		Path:     urlPrefix + "/reset-password",
+		Domain:   sessionCookieDomain,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, // Lax: the emailed link is a top-level GET navigation

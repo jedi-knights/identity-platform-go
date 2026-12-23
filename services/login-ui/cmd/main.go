@@ -69,7 +69,14 @@ func run(_ *cobra.Command, _ []string) error {
 	}
 	defer shutdownWithTimeout(logger, "container", 30*time.Second, ctr.Close)
 
-	router := buildRouter(startCtx, ctr, logger)
+	// Portal-on-apex Phase 1 plumbing — set the cookie Domain before
+	// any handler runs. PORTAL_BASE_PATH is consumed by NewRouter and
+	// also writes the package-level urlPrefix used by templates and
+	// Go URL builders. Both default to empty ("" / "") so the pre-
+	// apex-mount standalone deploy behaves identically to today.
+	inboundhttp.SetSessionCookieDomain(cfg.Server.SessionCookieDomain)
+
+	router := buildRouter(startCtx, ctr, logger, cfg.Portal.BasePath)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	logger.Info("starting login-ui", "addr", addr)
@@ -99,7 +106,12 @@ func shutdownWithTimeout(logger logging.Logger, name string, timeout time.Durati
 // HTTP routes, and wraps the result with otelhttp so every request
 // becomes a server span. Extracted from [run] so the entry point stays
 // under the gocyclo budget.
-func buildRouter(ctx context.Context, ctr *platform.Container, logger logging.Logger) http.Handler {
+//
+// basePath is LOGIN_UI_PORTAL_BASE_PATH — empty under the standalone
+// deploy, "/portal" under the apex path mount. Threaded into NewRouter
+// which both wraps the mux in http.StripPrefix and writes the
+// package-level urlPrefix used by templates and Go URL builders.
+func buildRouter(ctx context.Context, ctr *platform.Container, logger logging.Logger, basePath string) http.Handler {
 	handler := platform.MustResolve[*inboundhttp.Handler](ctx, ctr)
 	// stripeWebhook nil-resolves when LOGIN_UI_PORTAL_STRIPE_WEBHOOK_SECRET
 	// is unset — NewRouter then omits the /stripe/webhook route entirely
@@ -110,7 +122,7 @@ func buildRouter(ctx context.Context, ctr *platform.Container, logger logging.Lo
 	if stripeWebhook != nil {
 		webhookHTTP = stripeWebhook
 	}
-	mux := inboundhttp.NewRouter(handler, logger, webhookHTTP)
+	mux := inboundhttp.NewRouter(handler, logger, webhookHTTP, basePath)
 	// otelhttp wraps the router so every inbound request becomes a
 	// server span; traceparent headers from the client (typically the
 	// browser following the auth-server /oauth/authorize redirect) are
