@@ -37,7 +37,7 @@
     <input id="password" type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint" data-testid="password">
     <small id="password-hint" class="hint">At least 8 characters.</small>
   </div>
-  <button type="submit" data-testid="submit" class="primary">Create account</button>
+  <button type="submit" data-testid="submit" class="primary" data-busy-label="Creating account…">Create account</button>
 </form>
 <div class="links">
   <p>Already have an account? <a href="{{ path "/sign-in" }}" data-testid="link-signin">Sign in</a>.</p>

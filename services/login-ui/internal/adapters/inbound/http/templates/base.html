@@ -277,6 +277,22 @@
     }
     .primary:active { transform: translateY(0); }
     .primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+    .primary[aria-busy="true"]::after {
+      content: "";
+      display: inline-block;
+      width: 0.75em;
+      height: 0.75em;
+      margin-left: 0.6em;
+      vertical-align: -0.1em;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: jk-spin 0.7s linear infinite;
+    }
+    @keyframes jk-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .primary[aria-busy="true"]::after { animation: none; }
+    }
     .error {
       margin: 0 0 24px;
       padding: 12px 14px;
@@ -405,6 +421,44 @@
       </div>
     </footer>
   </div>
+  <script>
+    // Submit busy state: disable the primary button, swap its label to the
+    // form's data-busy-label, and mark the form aria-busy so the spinner
+    // pseudo-element appears. The handler runs AFTER the browser's native
+    // required/pattern validation, so invalid forms never enter the busy
+    // state. Re-arms if the page is restored from bfcache (back/forward).
+    (function () {
+      function arm() {
+        document.querySelectorAll("form.form").forEach(function (form) {
+          if (form.dataset.busyArmed) return;
+          form.dataset.busyArmed = "1";
+          var btn = form.querySelector('button[type="submit"].primary');
+          if (btn && !btn.dataset.restLabel) btn.dataset.restLabel = btn.textContent;
+          form.addEventListener("submit", function () {
+            if (!btn || btn.disabled) return;
+            var busy = btn.dataset.busyLabel;
+            if (busy) btn.textContent = busy;
+            btn.disabled = true;
+            btn.setAttribute("aria-busy", "true");
+            form.setAttribute("aria-busy", "true");
+          });
+        });
+      }
+      arm();
+      window.addEventListener("pageshow", function (e) {
+        if (!e.persisted) return;
+        document.querySelectorAll("form.form").forEach(function (form) {
+          form.removeAttribute("aria-busy");
+          var btn = form.querySelector('button[type="submit"].primary');
+          if (btn) {
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+            if (btn.dataset.restLabel) btn.textContent = btn.dataset.restLabel;
+          }
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
 {{end}}
