@@ -90,15 +90,8 @@ func (h *Handler) SignUpPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	view := signUpView{
-		Name:           r.PostForm.Get("name"),
-		Email:          r.PostForm.Get("email"),
-		RedirectURI:    r.PostForm.Get("redirect_uri"),
-		LoginChallenge: r.PostForm.Get("login_challenge"),
-	}
-	password := r.PostForm.Get("password")
-	if view.Name == "" || view.Email == "" || password == "" {
-		view.Error = "Name, email, and password are all required."
+	view, password, ok := validateSignUpForm(r.PostForm)
+	if !ok {
 		h.renderSignUp(w, view)
 		return
 	}
@@ -119,6 +112,36 @@ func (h *Handler) SignUpPost(w http.ResponseWriter, r *http.Request) {
 	// login_challenge (when non-empty) rides along so CheckoutPost can
 	// close the OAuth loop on a free-plan completion (E8-S2a).
 	http.Redirect(w, r, plansRedirectURL(result, view.RedirectURI, view.LoginChallenge), http.StatusFound)
+}
+
+// validateSignUpForm extracts the form fields and returns the view to
+// re-render on failure. Separated so SignUpPost stays under the gocyclo
+// budget; mirrors validateResetForm in password_reset.go.
+//
+// confirm == "" means the client sent no confirm_password at all (a
+// non-browser client or a form-submission attack that skips the field);
+// trust the single password field and let the registrar enforce the
+// real constraints. When the browser sends confirm_password through the
+// current template, the client-side JS already blocks submit on a
+// mismatch, so this server-side branch is defense in depth.
+func validateSignUpForm(form url.Values) (view signUpView, password string, ok bool) {
+	view = signUpView{
+		Name:           form.Get("name"),
+		Email:          form.Get("email"),
+		RedirectURI:    form.Get("redirect_uri"),
+		LoginChallenge: form.Get("login_challenge"),
+	}
+	password = form.Get("password")
+	confirm := form.Get("confirm_password")
+	switch {
+	case view.Name == "" || view.Email == "" || password == "":
+		view.Error = "Name, email, and password are all required."
+		return view, "", false
+	case confirm != "" && password != confirm:
+		view.Error = "The two passwords don't match."
+		return view, "", false
+	}
+	return view, password, true
 }
 
 // plansRedirectURL composes the post-signup redirect target. Extracted

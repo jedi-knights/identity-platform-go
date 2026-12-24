@@ -44,7 +44,13 @@ func newSignUpHandler(reg *fakeRegistrar) *authhttp.Handler {
 }
 
 func postSignUp(name, email, password string) *http.Request {
-	body := strings.NewReader("name=" + name + "&email=" + email + "&password=" + password)
+	// confirm_password matches by default so existing happy-path tests
+	// continue to exercise the success flow; the mismatch branch has
+	// its own targeted test below.
+	body := strings.NewReader(
+		"name=" + name + "&email=" + email +
+			"&password=" + password + "&confirm_password=" + password,
+	)
 	r := httptest.NewRequest(http.MethodPost, "/sign-up", body)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return r
@@ -54,7 +60,8 @@ func postSignUp(name, email, password string) *http.Request {
 // form field — used by the E8-S2a OAuth-loop-closure propagation tests.
 func postSignUpWithChallenge(name, email, password, challenge string) *http.Request {
 	body := strings.NewReader(
-		"name=" + name + "&email=" + email + "&password=" + password +
+		"name=" + name + "&email=" + email +
+			"&password=" + password + "&confirm_password=" + password +
 			"&login_challenge=" + challenge,
 	)
 	r := httptest.NewRequest(http.MethodPost, "/sign-up", body)
@@ -150,6 +157,35 @@ func TestSignUpPost_MissingFields_InlineError200(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "all required") {
 		t.Errorf("expected inline error banner; body = %s", w.Body.String())
+	}
+}
+
+func TestSignUpPost_PasswordMismatch_InlineError200(t *testing.T) {
+	reg := &fakeRegistrar{}
+	h := newSignUpHandler(reg)
+
+	// Post directly rather than via postSignUp so the two password
+	// fields can disagree. Browser-side JS blocks this interaction in
+	// the live form; the server check is defense in depth for
+	// non-browser clients.
+	body := strings.NewReader(
+		"name=Alice&email=alice@example.com" +
+			"&password=hunter2&confirm_password=hunter3",
+	)
+	r := httptest.NewRequest(http.MethodPost, "/sign-up", body)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	w := httptest.NewRecorder()
+	h.SignUpPost(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (inline error render)", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "don&#39;t match") {
+		t.Errorf("expected mismatch error; body = %s", w.Body.String())
+	}
+	if reg.gotReq.Email != "" {
+		t.Errorf("registrar should not be called on mismatch; got %+v", reg.gotReq)
 	}
 }
 

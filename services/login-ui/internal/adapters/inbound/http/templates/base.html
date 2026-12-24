@@ -254,6 +254,22 @@
       -webkit-box-shadow: 0 0 0 1000px var(--surface-sunk) inset;
       caret-color: var(--accent);
     }
+    /* Inline validity: only highlight after the user has interacted
+     * with the field (user-invalid) OR the live match-check has
+     * flagged a mismatch (aria-invalid). The pure :invalid pseudo
+     * would flash red on first paint; :user-invalid waits for first
+     * blur/change. */
+    input:user-invalid,
+    input[aria-invalid="true"] {
+      border-color: var(--danger-line);
+      box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.08);
+    }
+    input:user-invalid:focus,
+    input[aria-invalid="true"]:focus {
+      border-color: var(--danger-fg);
+      box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.18);
+    }
+    .hint[data-state="error"] { color: var(--danger-fg); }
     .primary {
       /* DESIGN.md button-primary at rest = Terracotta Deep (AA-safe);
        * Tactile Hover shifts to Honeyed Terracotta + translateY(-2px). */
@@ -422,6 +438,40 @@
     </footer>
   </div>
   <script>
+    // Live confirm-match: any input with data-match="<otherId>" syncs
+    // its native validity with the target field. Marks aria-invalid
+    // and rewrites the describedby hint when the two drift apart so
+    // the user sees the mismatch before submit instead of after a POST.
+    (function () {
+      document.querySelectorAll('input[data-match]').forEach(function (input) {
+        var other = document.getElementById(input.dataset.match);
+        if (!other) return;
+        var hint = document.getElementById(input.getAttribute('aria-describedby'));
+        var restHint = hint ? hint.textContent : '';
+        function check() {
+          // Empty confirm = user hasn't typed yet; let :user-invalid
+          // handle the "required" state and don't flag a false mismatch.
+          if (!input.value) {
+            input.setCustomValidity('');
+            input.removeAttribute('aria-invalid');
+            if (hint) { hint.textContent = restHint; hint.removeAttribute('data-state'); }
+            return;
+          }
+          if (input.value !== other.value) {
+            input.setCustomValidity("Passwords don't match.");
+            input.setAttribute('aria-invalid', 'true');
+            if (hint) { hint.textContent = "Passwords don't match."; hint.setAttribute('data-state', 'error'); }
+          } else {
+            input.setCustomValidity('');
+            input.removeAttribute('aria-invalid');
+            if (hint) { hint.textContent = restHint; hint.removeAttribute('data-state'); }
+          }
+        }
+        input.addEventListener('input', check);
+        other.addEventListener('input', check);
+      });
+    })();
+
     // Submit busy state: disable the primary button, swap its label to the
     // form's data-busy-label, and mark the form aria-busy so the spinner
     // pseudo-element appears. The handler runs AFTER the browser's native
