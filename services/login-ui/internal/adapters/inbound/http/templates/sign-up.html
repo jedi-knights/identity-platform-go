@@ -1,7 +1,25 @@
 {{define "title"}}Create account{{end}}
 {{define "content"}}
 <h1>Create your account</h1>
-<p class="lede">You'll pick a plan on the next screen.</p>
+<p class="lede">You're joining the Collective to use the tools below. You'll choose any combination of them on the next screen — nothing commits yet.</p>
+
+<section class="joining-preview" aria-label="What's available">
+  <dl class="joining-services">
+    <div class="joining-service">
+      <dt>Cutline</dt>
+      <dd>Women's and men's college soccer data API. Free tier available; paid tiers for higher call ceilings.</dd>
+    </div>
+    <div class="joining-service">
+      <dt>Holocron</dt>
+      <dd>Self-hosted Go-native message broker, starter or pro.</dd>
+    </div>
+    <div class="joining-service">
+      <dt>MCP feeds</dt>
+      <dd>NWSL and ECNL live-data feeds for Claude and other MCP clients.</dd>
+    </div>
+  </dl>
+</section>
+
 {{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
 <form method="POST" action="{{ path "/sign-up" }}" data-testid="sign-up-form" class="form">
   <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">

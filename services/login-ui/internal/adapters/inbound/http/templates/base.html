@@ -166,6 +166,53 @@
       color: var(--fg-dim);
       max-width: 34em;  /* Measure-Wide */
     }
+
+    /* "What's available" preview above the sign-up form — fixes F6
+     * from the impeccable round-1 critique: shows the prospect
+     * which tools they're joining the Collective to use, before
+     * asking for credentials. Editorial list-row rhythm (hairline
+     * separators, no card chrome) mirrors the apex article-row
+     * pattern. */
+    .joining-preview {
+      margin: 0 0 40px;
+    }
+    .joining-services {
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .joining-service {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 4px;
+      padding: 16px 0;
+      border-top: 1px solid rgba(0, 0, 0, 0.1);
+    }
+    .joining-service:last-child {
+      border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+    }
+    @media (min-width: 560px) {
+      .joining-service {
+        grid-template-columns: 7.5rem 1fr;
+        gap: 20px;
+        align-items: baseline;
+      }
+    }
+    .joining-service dt {
+      font-family: Athelas, Georgia, "Times New Roman", serif;
+      font-size: 20px;
+      font-weight: 400;
+      color: var(--fg);
+      line-height: 1.25;
+      margin: 0;
+    }
+    .joining-service dd {
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--fg-dim);
+      margin: 0;
+    }
     .form { display: flex; flex-direction: column; gap: 20px; margin: 0; }
     .field { display: flex; flex-direction: column; gap: 6px; }
     .field > label {
