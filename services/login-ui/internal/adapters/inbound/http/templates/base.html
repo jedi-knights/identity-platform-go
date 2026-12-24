@@ -207,6 +207,21 @@
     ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 2px solid var(--bg); }
     ::-webkit-scrollbar-thumb:hover { background: #475569; }
   </style>
+  <!-- Phase 2 (jedi-knights/architecture docs/portal-on-apex.md):
+       the shared design system at /theme/jk.css. Served by jk-apex
+       and reached via the gateway when login-ui runs behind the
+       apex path mount. Loaded AFTER the inline <style> so its
+       custom properties and .jk-* classes are the authoritative
+       cascade winners. Stage 2 adds the <link> for token
+       availability only — no template adopts .jk-* yet, so this
+       is visually a no-op; Stage 3 migrates the .form / .primary /
+       .card etc. inline classes to .jk-* and switches login-ui
+       from its current dark palette to the apex near-white +
+       honeyed-terracotta look.
+       Under the standalone jk-login-ui.fly.dev deploy (no apex
+       routing), /theme/jk.css 404s; the inline <style> above is
+       the fallback. -->
+  <link rel="stylesheet" href="/theme/jk.css">
   {{block "head" .}}{{end}}
 </head>
 <body>
