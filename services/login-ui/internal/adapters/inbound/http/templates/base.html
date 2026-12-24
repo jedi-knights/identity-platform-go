@@ -98,10 +98,15 @@
       }
     }
     .wordmark {
-      font-family: Athelas, Georgia, "Times New Roman", serif;
+      /* DESIGN.md Two-Face Headline rule: Avenir for structural chrome
+       * (nav + wordmark + body), Athelas reserved for editorial copy.
+       * The masthead wordmark is chrome, so it inherits the body face
+       * rather than carrying the serif voice; the thin weight + wider
+       * tracking echo the apex masthead rendered by Hugo/Ananke. */
+      font-family: inherit;
       font-size: 24px;
       font-weight: 200;
-      letter-spacing: -0.01em;
+      letter-spacing: 0.02em;
       color: rgba(255, 255, 255, 0.9);
       text-decoration: none;
       transition: color 150ms ease;
