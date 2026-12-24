@@ -37,6 +37,11 @@
     <input id="password" type="password" name="password" required minlength="8" autocomplete="new-password" aria-describedby="password-hint" data-testid="password">
     <small id="password-hint" class="hint">At least 8 characters.</small>
   </div>
+  <div class="field">
+    <label for="confirm-password">Confirm password</label>
+    <input id="confirm-password" type="password" name="confirm_password" required minlength="8" autocomplete="new-password" aria-describedby="confirm-hint" data-testid="confirm-password" data-match="password">
+    <small id="confirm-hint" class="hint">Must match the password above.</small>
+  </div>
   <button type="submit" data-testid="submit" class="primary" data-busy-label="Creating account…">Create account</button>
 </form>
 <div class="links">
