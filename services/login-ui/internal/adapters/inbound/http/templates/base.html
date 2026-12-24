@@ -387,12 +387,21 @@
       .primary:hover { transform: none; }
     }
 
+    /* Mobile nav: on narrow viewports (<560px) the 8-item apex nav
+     * wrapped to 2–3 rows and pushed the h1 ~230px below the fold,
+     * delaying the primary task on an Operate-mode surface. The
+     * wordmark is itself an anchor to `/` and serves as the sole
+     * back-to-apex affordance below this breakpoint; users reach
+     * apex content via the home page. Desktop (≥560px) still shows
+     * the full nav list. */
+    @media (max-width: 559px) {
+      .site-nav { padding: 16px 20px 20px; }
+      .nav-items { display: none; }
+    }
     @media (max-width: 420px) {
       .shell { padding: 32px 16px 48px; }
       h1 { font-size: 28px; }
       .wordmark { font-size: 20px; }
-      .nav-items { gap: 14px; }
-      .nav-items a { font-size: 15px; }
     }
 
     ::-webkit-scrollbar { width: 10px; height: 10px; }
