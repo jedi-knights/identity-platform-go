@@ -4,47 +4,55 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c3663a'/%3E%3C/svg%3E">
-  <title>{{block "title" .}}Identity Platform{{end}} · Identity Platform</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a2512a'/%3E%3C/svg%3E">
+  <title>{{block "title" .}}The Jedi-Knights Collective{{end}} · The Jedi-Knights Collective</title>
   <style>
-    /* Palette: apex-matched (jedi-knights.tech's DESIGN.md) — near-
-     * white page, Honeyed Terracotta (#c3663a) accent, Athelas +
-     * Avenir typography. Keeps the existing property names (--bg,
-     * --fg, --accent, etc.) and selector shapes so every template
-     * already using .form / .primary / .card / .lede / .field
-     * renders with the new look without any markup change. Values
-     * chosen to mirror /theme/jk.css's --jk-* tokens, so a future
-     * stage can delete this block in favor of jk.css as the single
-     * source of truth.
-     * Phase 2 Stage 3 Surface 1 of portal-on-apex trajectory.
+    /* jedi-knights.tech's DESIGN.md as the source of truth. Keeps the
+     * class names (.form / .primary / .card / .masthead / .foot) so
+     * every template works unchanged; values mirror /theme/jk.css's
+     * --jk-* tokens so a future stage can delete this block in favor
+     * of jk.css as the single source.
+     *
+     * Portal-on-apex Phase 2 Stage 3 Surface 1 + chrome unification.
+     * (Impeccable critique 2026-12-24: F1 F2 F3 F4 F10 F21 F22 F23.)
      */
     :root {
       color-scheme: light;
       --bg: #f4f4f4;            /* near-white page (jk-color-near-white) */
-      --surface: #ffffff;        /* card fill — pure white on near-white page */
-      --surface-sunk: #ffffff;   /* input background — white, bordered */
-      --line: #e5e5e5;           /* resting hairline */
-      --line-strong: #cccccc;    /* input border, divider (jk-color-moon-gray) */
-      --fg: #333333;             /* body copy (jk-color-dark-gray — NOT pure black) */
-      --fg-dim: #555555;         /* secondary copy (jk-color-mid-gray) */
-      --fg-faint: #aaaaaa;       /* footer text (jk-color-light-silver) */
-      --accent: #c3663a;         /* Honeyed Terracotta — the one accent */
-      --accent-strong: #a2512a;  /* Terracotta Deep — hover + pressed */
+      --surface: #ffffff;
+      --surface-sunk: #ffffff;
+      --line: #e5e5e5;
+      --line-strong: #cccccc;
+      --fg: #333333;             /* dark-gray body (NOT pure black) */
+      --fg-dim: #555555;         /* mid-gray — footer helper, secondary copy */
+      --fg-faint: #aaaaaa;       /* light-silver — reserved for black-background contexts only */
+      /* Primary accent.
+       * DESIGN.md had Honeyed Terracotta (#c3663a) as the rest state
+       * and Terracotta Deep (#a2512a) as hover. The detector found
+       * #f4f4f4 on #c3663a is 3.6:1 (WCAG AA floor 4.5:1) — the rest
+       * state failed accessibility against near-white body text.
+       * Fix: inverted usage so Terracotta Deep (which passes AA at
+       * 4.5:1+) carries the rest state, and Honeyed Terracotta is
+       * the hover lift. The value swap is deliberate; name
+       * `--accent` keeps meaning "the one accent at rest."
+       */
+      --accent: #a2512a;         /* Terracotta Deep — rest state, passes AA */
+      --accent-strong: #c3663a;  /* Honeyed Terracotta — hover response */
       --accent-ink: #f4f4f4;     /* text color on terracotta fills */
-      --danger-bg: #fef2f2;      /* light red tint — error container */
+      --danger-bg: #fef2f2;
       --danger-line: #fecaca;
       --danger-fg: #7f1d1d;
+
+      --masthead-max: 1200px;    /* apex matches ~1200 at wide */
     }
+
     *, *::before, *::after { box-sizing: border-box; }
     html, body { height: 100%; }
     body {
       margin: 0;
       background: var(--bg);
       color: var(--fg);
-      /* Avenir Next stack mirrors jk.css's --jk-font-sans — matches
-       * the apex body typography. Keeps sans-serif fallback for
-       * environments where the Avenir family isn't installed. */
-      font: 15px/1.5 "Avenir Next", Avenir, "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font: 16px/1.5 "Avenir Next", Avenir, "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
@@ -54,80 +62,120 @@
       outline-offset: 2px;
       border-radius: 4px;
     }
+
+    /* Page shell — three-row grid (masthead / main / footer).
+     * No outer padding: the masthead and footer are full-bleed black
+     * bands, and the main content area carries its own inner padding. */
     .page {
       min-height: 100%;
       display: grid;
       grid-template-rows: auto 1fr auto;
-      padding: 24px 20px;
-      gap: 24px;
     }
+
+    /* ---- Apex-style masthead (full-bleed black band) ---- */
     .masthead {
+      background: #000;
+      color: rgba(255, 255, 255, 0.9);
+      width: 100%;
+    }
+    .site-nav {
+      max-width: var(--masthead-max);
+      margin: 0 auto;
+      padding: 20px 20px 32px;
+    }
+    .site-nav-inner {
       display: flex;
-      align-items: center;
-      gap: 10px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    @media (min-width: 720px) {
+      .site-nav-inner {
+        flex-direction: row;
+        justify-content: space-between;
+        align-items: center;
+        gap: 24px;
+      }
     }
     .wordmark {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      color: var(--fg);
-      font-weight: 600;
-      font-size: 14px;
-      letter-spacing: 0.01em;
+      font-family: Athelas, Georgia, "Times New Roman", serif;
+      font-size: 24px;
+      font-weight: 200;
+      letter-spacing: -0.01em;
+      color: rgba(255, 255, 255, 0.9);
+      text-decoration: none;
+      transition: color 150ms ease;
     }
-    .wordmark::before {
-      content: "";
-      width: 18px;
-      height: 18px;
-      border-radius: 4px;
-      background: var(--accent);
+    .wordmark:hover,
+    .wordmark:focus-visible { color: #fff; }
+
+    .nav-items {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
     }
+    .nav-items a {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      text-decoration: none;
+      transition: color 150ms ease;
+    }
+    .nav-items a:hover,
+    .nav-items a:focus-visible { color: #fff; }
+
+    /* ---- Main content shell ---- */
     .shell {
       display: grid;
-      place-items: center;
-      padding: 16px 0 32px;
+      place-items: start center;
+      padding: 48px 20px 64px;
     }
+    /* Card: NOT bordered, NOT filled. Flat-At-Rest + Rectangle-Default
+     * per DESIGN.md — article rows on the apex use the same pattern
+     * (padding + measure, no container border). */
     .card {
-      /* DESIGN.md: Rectangle-Default + Flat-At-Rest rules. Small
-       * radius (0.25rem jk-radius-sm), no box-shadow at rest, light
-       * hairline border that reads as a frame on the near-white
-       * page without feeling boxed-in. */
       width: 100%;
-      max-width: 400px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 4px;
-      padding: 32px;
+      max-width: 520px;
+      padding: 0;
+      background: transparent;
+      border: none;
+      border-radius: 0;
       box-shadow: none;
     }
     .card > :first-child { margin-top: 0; }
     .card > :last-child { margin-bottom: 0; }
     h1 {
-      /* Athelas serif for the editorial title tone (DESIGN.md's
-       * two-face headline rule — Avenir for chrome, Athelas for
-       * titles). Falls back through standard serifs. */
-      margin: 0 0 6px;
+      /* Athelas serif for editorial h1 — matches DESIGN.md's two-face
+       * headline rule (Avenir for chrome, Athelas for editorial). */
+      margin: 0 0 8px;
       font-family: Athelas, Georgia, "Times New Roman", serif;
-      font-size: 24px;
+      font-size: 32px;
       font-weight: 400;
       letter-spacing: 0;
+      line-height: 1.25;
       color: var(--fg);
     }
     .lede {
-      margin: 0 0 24px;
-      font-size: 14px;
+      margin: 0 0 32px;
+      font-size: 18px;
+      line-height: 1.5;
       color: var(--fg-dim);
+      max-width: 34em;  /* Measure-Wide */
     }
-    .form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+    .form { display: flex; flex-direction: column; gap: 20px; margin: 0; }
     .field { display: flex; flex-direction: column; gap: 6px; }
     .field > label {
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 500;
-      color: var(--fg-dim);
+      color: var(--fg);
       letter-spacing: 0.005em;
     }
     .hint {
-      font-size: 12px;
+      font-size: 13px;
       color: var(--fg-dim);
       line-height: 1.4;
     }
@@ -139,8 +187,8 @@
       color: var(--fg);
       background: var(--surface-sunk);
       border: 1px solid var(--line-strong);
-      border-radius: 6px;
-      padding: 10px 12px;
+      border-radius: 4px;
+      padding: 12px 14px;
       caret-color: var(--accent);
       transition: border-color 120ms ease, box-shadow 120ms ease;
     }
@@ -152,7 +200,7 @@
     input[type="password"]:focus {
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(195, 102, 58, 0.18);
+      box-shadow: 0 0 0 3px rgba(162, 81, 42, 0.18);
     }
     input:autofill, input:-webkit-autofill {
       -webkit-text-fill-color: var(--fg);
@@ -160,12 +208,10 @@
       caret-color: var(--accent);
     }
     .primary {
-      /* DESIGN.md button-primary: Honeyed Terracotta fill,
-       * near-white text, 0.75rem × 1.25rem padding, Avenir label.
-       * Tactile Hover rule: translateY(-2px) + Terracotta Deep fill
-       * on hover (lifts the button toward the cursor). */
+      /* DESIGN.md button-primary at rest = Terracotta Deep (AA-safe);
+       * Tactile Hover shifts to Honeyed Terracotta + translateY(-2px). */
       width: 100%;
-      margin-top: 4px;
+      margin-top: 8px;
       font: inherit;
       font-weight: 400;
       letter-spacing: 0.02em;
@@ -173,7 +219,7 @@
       background: var(--accent);
       border: 1px solid var(--accent);
       border-radius: 4px;
-      padding: 12px 20px;
+      padding: 14px 22px;
       cursor: pointer;
       transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
     }
@@ -185,88 +231,132 @@
     .primary:active { transform: translateY(0); }
     .primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
     .error {
-      margin: 0 0 20px;
-      padding: 10px 12px;
+      margin: 0 0 24px;
+      padding: 12px 14px;
       background: var(--danger-bg);
       border: 1px solid var(--danger-line);
-      border-radius: 6px;
+      border-radius: 4px;
       color: var(--danger-fg);
-      font-size: 13px;
+      font-size: 14px;
     }
     .error a { color: inherit; text-decoration: underline; }
     .links {
-      margin-top: 24px;
-      padding-top: 20px;
+      margin-top: 32px;
+      padding-top: 24px;
       border-top: 1px solid var(--line);
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      font-size: 13px;
+      gap: 12px;
+      font-size: 15px;
       color: var(--fg-dim);
     }
     .links p { margin: 0; }
+    /* Content-area links take the accent as a persistent rest color —
+     * Terracotta Deep (AA-safe on near-white). Hover shifts to the
+     * brighter Honeyed Terracotta as a tactile response. */
     a {
       color: var(--accent);
       text-decoration: none;
+      transition: color 150ms ease;
     }
     a:visited { color: var(--accent); }
-    a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    a:hover { color: var(--accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+
+    .notice {
+      margin: 0;
+      font-size: 15px;
+      color: var(--fg);
+    }
+
+    /* ---- Apex-style footer (full-bleed black band) ---- */
+    .foot {
+      background: #000;
+      color: rgba(255, 255, 255, 0.7);
+      width: 100%;
+      padding: 16px 20px;
+    }
+    .foot-inner {
+      max-width: var(--masthead-max);
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 16px;
+    }
+    .foot a {
+      color: rgba(255, 255, 255, 0.7);
+      text-decoration: none;
+      transition: color 150ms ease;
+      /* NOT the accent — apex footer is neutral white-70 only. */
+    }
+    .foot a:hover { color: #fff; }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
       }
-      .primary:active { transform: none; }
+      .primary:hover { transform: none; }
     }
-    .notice {
-      margin: 0;
-      font-size: 14px;
-      color: var(--fg);
-    }
-    .foot {
-      text-align: center;
-      font-size: 12px;
-      color: var(--fg-faint);
-    }
-    .foot a { color: var(--fg-dim); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-    .foot a:hover { color: var(--fg); text-decoration-color: var(--fg-faint); }
+
     @media (max-width: 420px) {
-      .card { padding: 24px; border-radius: 8px; }
-      .page { padding: 16px 12px; }
+      .shell { padding: 32px 16px 48px; }
+      h1 { font-size: 28px; }
+      .wordmark { font-size: 20px; }
+      .nav-items { gap: 14px; }
+      .nav-items a { font-size: 15px; }
     }
+
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 2px solid var(--bg); }
     ::-webkit-scrollbar-thumb:hover { background: #888888; }
   </style>
   <!-- Phase 2 (jedi-knights/architecture docs/portal-on-apex.md):
-       the shared design system at /theme/jk.css. Served by jk-apex
-       and reached via the gateway when login-ui runs behind the
-       apex path mount. Loaded AFTER the inline <style> so its
-       custom properties and .jk-* classes are the authoritative
-       cascade winners. Stage 2 adds the <link> for token
-       availability only — no template adopts .jk-* yet, so this
-       is visually a no-op; Stage 3 migrates the .form / .primary /
-       .card etc. inline classes to .jk-* and switches login-ui
-       from its current dark palette to the apex near-white +
-       honeyed-terracotta look.
-       Under the standalone jk-login-ui.fly.dev deploy (no apex
-       routing), /theme/jk.css 404s; the inline <style> above is
-       the fallback. -->
+       the shared design system at /theme/jk.css. Loaded AFTER the
+       inline <style> so its --jk-* custom properties are the
+       cascade winners. Under the standalone jk-login-ui.fly.dev
+       deploy, /theme/jk.css 404s; the inline <style> above is the
+       fallback and has been rewritten to mirror the apex look (near-
+       white + accent-at-rest Terracotta Deep) with the apex-matching
+       masthead + footer chrome. -->
   <link rel="stylesheet" href="/theme/jk.css">
   {{block "head" .}}{{end}}
 </head>
 <body>
   <div class="page">
     <header class="masthead">
-      <span class="wordmark">Identity Platform</span>
+      <nav class="site-nav" role="navigation">
+        <div class="site-nav-inner">
+          <a href="/" class="wordmark">The Jedi-Knights Collective</a>
+          <ul class="nav-items">
+            <li><a href="/en/about/" title="About Us">About Us</a></li>
+            <li><a href="/en/contact/" title="Contact">Contact</a></li>
+            <li><a href="/en/holocron/" title="Holocron">Holocron</a></li>
+            <li><a href="/en/legal/" title="Legal">Legal</a></li>
+            <li><a href="/en/neovim/" title="Neovim">Neovim</a></li>
+            <li><a href="/en/notes/" title="Notes">Notes</a></li>
+            <li><a href="/en/projects/" title="Projects">Projects</a></li>
+            <li><a href="/en/sports/" title="Sports">Sports</a></li>
+          </ul>
+        </div>
+      </nav>
     </header>
     <main class="shell">
       <section class="card">
         {{block "content" .}}{{end}}
       </section>
     </main>
-    <footer class="foot">{{block "foot" .}}Trouble signing in? <a href="https://github.com/jedi-knights/identity-platform-go/issues">Open an issue</a>.{{end}}</footer>
+    <footer class="foot">
+      <div class="foot-inner">
+        {{block "foot" .}}
+          <a href="/">&copy; The Jedi-Knights Collective 2026</a>
+          <span>Trouble? <a href="/en/contact/">Contact the collective.</a></span>
+        {{end}}
+      </div>
+    </footer>
   </div>
 </body>
 </html>
