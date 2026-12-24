@@ -4,25 +4,36 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2338bdf8'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c3663a'/%3E%3C/svg%3E">
   <title>{{block "title" .}}Identity Platform{{end}} · Identity Platform</title>
   <style>
+    /* Palette: apex-matched (jedi-knights.tech's DESIGN.md) — near-
+     * white page, Honeyed Terracotta (#c3663a) accent, Athelas +
+     * Avenir typography. Keeps the existing property names (--bg,
+     * --fg, --accent, etc.) and selector shapes so every template
+     * already using .form / .primary / .card / .lede / .field
+     * renders with the new look without any markup change. Values
+     * chosen to mirror /theme/jk.css's --jk-* tokens, so a future
+     * stage can delete this block in favor of jk.css as the single
+     * source of truth.
+     * Phase 2 Stage 3 Surface 1 of portal-on-apex trajectory.
+     */
     :root {
-      color-scheme: dark;
-      --bg: #020617;
-      --surface: #0b1220;
-      --surface-sunk: #060b17;
-      --line: #1e293b;
-      --line-strong: #334155;
-      --fg: #e2e8f0;
-      --fg-dim: #94a3b8;
-      --fg-faint: #64748b;
-      --accent: #38bdf8;
-      --accent-strong: #0ea5e9;
-      --accent-ink: #0c1420;
-      --danger-bg: #1a0a0d;
-      --danger-line: #450a0a;
-      --danger-fg: #fca5a5;
+      color-scheme: light;
+      --bg: #f4f4f4;            /* near-white page (jk-color-near-white) */
+      --surface: #ffffff;        /* card fill — pure white on near-white page */
+      --surface-sunk: #ffffff;   /* input background — white, bordered */
+      --line: #e5e5e5;           /* resting hairline */
+      --line-strong: #cccccc;    /* input border, divider (jk-color-moon-gray) */
+      --fg: #333333;             /* body copy (jk-color-dark-gray — NOT pure black) */
+      --fg-dim: #555555;         /* secondary copy (jk-color-mid-gray) */
+      --fg-faint: #aaaaaa;       /* footer text (jk-color-light-silver) */
+      --accent: #c3663a;         /* Honeyed Terracotta — the one accent */
+      --accent-strong: #a2512a;  /* Terracotta Deep — hover + pressed */
+      --accent-ink: #f4f4f4;     /* text color on terracotta fills */
+      --danger-bg: #fef2f2;      /* light red tint — error container */
+      --danger-line: #fecaca;
+      --danger-fg: #7f1d1d;
     }
     *, *::before, *::after { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -30,11 +41,14 @@
       margin: 0;
       background: var(--bg);
       color: var(--fg);
-      font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      /* Avenir Next stack mirrors jk.css's --jk-font-sans — matches
+       * the apex body typography. Keeps sans-serif fallback for
+       * environments where the Avenir family isn't installed. */
+      font: 15px/1.5 "Avenir Next", Avenir, "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
-    ::selection { background: rgba(56, 189, 248, 0.35); color: #f8fafc; }
+    ::selection { background: rgba(195, 102, 58, 0.25); color: #1a1a1a; }
     :focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
@@ -74,21 +88,30 @@
       padding: 16px 0 32px;
     }
     .card {
+      /* DESIGN.md: Rectangle-Default + Flat-At-Rest rules. Small
+       * radius (0.25rem jk-radius-sm), no box-shadow at rest, light
+       * hairline border that reads as a frame on the near-white
+       * page without feeling boxed-in. */
       width: 100%;
       max-width: 400px;
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 10px;
+      border-radius: 4px;
       padding: 32px;
+      box-shadow: none;
     }
     .card > :first-child { margin-top: 0; }
     .card > :last-child { margin-bottom: 0; }
     h1 {
+      /* Athelas serif for the editorial title tone (DESIGN.md's
+       * two-face headline rule — Avenir for chrome, Athelas for
+       * titles). Falls back through standard serifs. */
       margin: 0 0 6px;
-      font-size: 22px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-      color: #f1f5f9;
+      font-family: Athelas, Georgia, "Times New Roman", serif;
+      font-size: 24px;
+      font-weight: 400;
+      letter-spacing: 0;
+      color: var(--fg);
     }
     .lede {
       margin: 0 0 24px;
@@ -123,13 +146,13 @@
     }
     input[type="text"]:hover,
     input[type="email"]:hover,
-    input[type="password"]:hover { border-color: #475569; }
+    input[type="password"]:hover { border-color: #999999; }
     input[type="text"]:focus,
     input[type="email"]:focus,
     input[type="password"]:focus {
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18);
+      box-shadow: 0 0 0 3px rgba(195, 102, 58, 0.18);
     }
     input:autofill, input:-webkit-autofill {
       -webkit-text-fill-color: var(--fg);
@@ -137,21 +160,30 @@
       caret-color: var(--accent);
     }
     .primary {
+      /* DESIGN.md button-primary: Honeyed Terracotta fill,
+       * near-white text, 0.75rem × 1.25rem padding, Avenir label.
+       * Tactile Hover rule: translateY(-2px) + Terracotta Deep fill
+       * on hover (lifts the button toward the cursor). */
       width: 100%;
       margin-top: 4px;
       font: inherit;
-      font-weight: 600;
+      font-weight: 400;
+      letter-spacing: 0.02em;
       color: var(--accent-ink);
       background: var(--accent);
       border: 1px solid var(--accent);
-      border-radius: 6px;
-      padding: 10px 14px;
+      border-radius: 4px;
+      padding: 12px 20px;
       cursor: pointer;
-      transition: background-color 120ms ease, border-color 120ms ease;
+      transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
     }
-    .primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
-    .primary:active { transform: translateY(1px); }
-    .primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .primary:hover {
+      background: var(--accent-strong);
+      border-color: var(--accent-strong);
+      transform: translateY(-2px);
+    }
+    .primary:active { transform: translateY(0); }
+    .primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
     .error {
       margin: 0 0 20px;
       padding: 10px 12px;
@@ -205,7 +237,7 @@
     }
     ::-webkit-scrollbar { width: 10px; height: 10px; }
     ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 10px; border: 2px solid var(--bg); }
-    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    ::-webkit-scrollbar-thumb:hover { background: #888888; }
   </style>
   <!-- Phase 2 (jedi-knights/architecture docs/portal-on-apex.md):
        the shared design system at /theme/jk.css. Served by jk-apex
