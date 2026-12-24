@@ -13,7 +13,7 @@
     <label for="password">Password</label>
     <input id="password" type="password" name="password" required autocomplete="current-password" data-testid="password">
   </div>
-  <button type="submit" data-testid="submit" class="primary">Sign in</button>
+  <button type="submit" data-testid="submit" class="primary" data-busy-label="Signing in…">Sign in</button>
 </form>
 <div class="links">
   {{if .ForgotPasswordEnabled}}<p><a href="{{ path "/forgot-password" }}{{if .LoginChallenge}}?login_challenge={{.LoginChallenge}}{{end}}" data-testid="link-forgot">Forgot your password?</a></p>{{end}}
