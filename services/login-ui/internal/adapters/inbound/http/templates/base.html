@@ -444,6 +444,19 @@
     </footer>
   </div>
   <script>
+    // Autofocus with preventScroll: fields marked data-autofocus get
+    // the caret on load so users don't need to click or tab in. The
+    // scroll is suppressed so pages with context above the first
+    // field (like the sign-up joining-preview) don't jump past it on
+    // short viewports; plain HTML `autofocus` would scroll the field
+    // into view and hide the page context.
+    (function () {
+      var el = document.querySelector('[data-autofocus]');
+      if (el && typeof el.focus === 'function') {
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+      }
+    })();
+
     // Live confirm-match: any input with data-match="<otherId>" syncs
     // its native validity with the target field. Marks aria-invalid
     // and rewrites the describedby hint when the two drift apart so
