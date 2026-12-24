@@ -101,12 +101,13 @@
       /* DESIGN.md Two-Face Headline rule: Avenir for structural chrome
        * (nav + wordmark + body), Athelas reserved for editorial copy.
        * The masthead wordmark is chrome, so it inherits the body face
-       * rather than carrying the serif voice; the thin weight + wider
-       * tracking echo the apex masthead rendered by Hugo/Ananke. */
+       * rather than carrying the serif voice. Thin weight (200) and
+       * tracking (normal) match the apex Hugo/Ananke masthead exactly
+       * so the two surfaces read as the same identity. */
       font-family: inherit;
       font-size: 24px;
       font-weight: 200;
-      letter-spacing: 0.02em;
+      letter-spacing: normal;
       color: rgba(255, 255, 255, 0.9);
       text-decoration: none;
       transition: color 150ms ease;
@@ -179,7 +180,7 @@
      * separators, no card chrome) mirrors the apex article-row
      * pattern. */
     .joining-preview {
-      margin: 0 0 40px;
+      margin: 0 0 64px;
     }
     .joining-services {
       margin: 0;
