@@ -21,4 +21,22 @@ type EntitlementsAccountCreator interface {
 	// return the existing) personal account for userID + email.
 	// Returns the entitlements-service account ID on success.
 	CreatePersonalAccount(ctx context.Context, userID, email string) (accountID string, err error)
+
+	// AutoProvisionDefaultPlans asks entitlements-service to activate
+	// every catalog plan flagged auto_provision_on_signup=TRUE for
+	// userID's personal account. Called by Register right after
+	// CreatePersonalAccount so the trial clock on apps like Aurora
+	// starts at signup time, not on the user's first app visit.
+	//
+	// Implementations must be idempotent — a retry or a duplicate
+	// signup must not stack two active subscriptions on the same
+	// account. The upstream service enforces this via ActivatePlan's
+	// (account_id, plan_id, valid_until IS NULL) idempotency key.
+	//
+	// Register treats this call as NON-FATAL: an entitlements-service
+	// outage that drops the auto-provision POST must not block a user
+	// from signing up, so the error is logged and signup proceeds.
+	// The signed-in user can still reach apps; the claim enricher will
+	// return no entitlements and the app's gate decides how to degrade.
+	AutoProvisionDefaultPlans(ctx context.Context, userID string) error
 }

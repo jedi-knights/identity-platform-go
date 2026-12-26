@@ -42,6 +42,10 @@ func (noopEntitlements) CreatePersonalAccount(_ context.Context, _, _ string) (s
 	return "", nil
 }
 
+func (noopEntitlements) AutoProvisionDefaultPlans(_ context.Context, _ string) error {
+	return nil
+}
+
 // NewAuthService creates an AuthService with the given user repository and password hasher.
 // The returned service uses a no-op audit emitter and a no-op
 // entitlements creator; call [AuthService.WithAudit] /
@@ -282,6 +286,15 @@ func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest) 
 	if err != nil {
 		return nil, fmt.Errorf("creating personal account: %w", err)
 	}
+	// Auto-provision any catalog plans flagged for signup activation
+	// (currently: aurora-pro, trial starts now). Non-fatal — a
+	// entitlements-service hiccup here must not block signup; the
+	// account exists, the user can sign in, and a later token-
+	// issuance claim-enrichment pass reads whatever ended up in
+	// account_plans. The entitlements-service side emits a
+	// plan_activated audit event on success, so the observable trace
+	// is there without identity-service needing its own log.
+	_ = s.entitlements.AutoProvisionDefaultPlans(ctx, user.ID)
 	return &domain.RegisterResponse{
 		UserID:    user.ID,
 		Email:     user.Email,

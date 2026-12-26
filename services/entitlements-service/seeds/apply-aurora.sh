@@ -69,6 +69,15 @@ if [[ "$has_trial" != "1" ]]; then
   exit 3
 fi
 
+log "verifying plans.auto_provision_on_signup exists (000007 migration applied)"
+has_autoprov=$(psql "$ENTITLEMENTS_DATABASE_URL" -tA -c "
+  SELECT COUNT(*) FROM information_schema.columns
+  WHERE table_name='plans' AND column_name='auto_provision_on_signup';")
+if [[ "$has_autoprov" != "1" ]]; then
+  log "plans.auto_provision_on_signup missing — run 000007 migration first"
+  exit 3
+fi
+
 log "verifying plans.tier CHECK accepts 'addon' (000004 migration applied)"
 addon_ok=$(psql "$ENTITLEMENTS_DATABASE_URL" -tA -c "
   SELECT COUNT(*) FROM pg_constraint

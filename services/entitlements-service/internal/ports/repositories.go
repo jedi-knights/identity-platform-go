@@ -48,6 +48,13 @@ type PlanRepository interface {
 	//     closes the prior row first (out of scope for E5-S2).
 	//   - otherwise the row is inserted and returned with created=true.
 	ActivateAccountPlan(ctx context.Context, in ActivateAccountPlanInput) (*domain.AccountPlan, bool, error)
+
+	// ListAutoProvisionPlans returns every catalog row with
+	// auto_provision_on_signup = TRUE. Used by the signup auto-
+	// provision hook — identity-service calls one endpoint per user
+	// and the handler fans out to ActivatePlan for each returned plan.
+	// Empty slice (nil error) when no plans are flagged.
+	ListAutoProvisionPlans(ctx context.Context) ([]domain.Plan, error)
 }
 
 // AccountRepository persists Account rows and their owner Seat. The

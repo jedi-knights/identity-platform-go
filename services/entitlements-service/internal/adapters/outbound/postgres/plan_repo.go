@@ -27,12 +27,14 @@ func (r *AccountRepository) FindPlanByCode(ctx context.Context, code string) (*d
 		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "plan code is required")
 	}
 	const q = `
-		SELECT id, code, display_name, tier, seat_allowance, trial_days
+		SELECT id, code, display_name, tier, seat_allowance, trial_days,
+		       auto_provision_on_signup
 		FROM plans
 		WHERE code = $1`
 	var p domain.Plan
 	err := r.pool.QueryRow(ctx, q, code).Scan(
 		&p.ID, &p.Code, &p.DisplayName, &p.Tier, &p.SeatAllowance, &p.TrialDays,
+		&p.AutoProvisionOnSignup,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperrors.New(apperrors.ErrCodeNotFound, "plan not found: "+code)
@@ -171,4 +173,35 @@ func validateActivateInputPG(in ports.ActivateAccountPlanInput) error {
 		return apperrors.New(apperrors.ErrCodeBadRequest, "valid_from is required")
 	}
 	return nil
+}
+
+// ListAutoProvisionPlans returns every plan with
+// auto_provision_on_signup = TRUE. The partial index
+// plans_auto_provision_idx makes the scan a bitmap lookup. Ordered by
+// code so callers see a stable listing across calls.
+func (r *AccountRepository) ListAutoProvisionPlans(ctx context.Context) ([]domain.Plan, error) {
+	const q = `
+		SELECT id, code, display_name, tier, seat_allowance, trial_days,
+		       auto_provision_on_signup
+		FROM plans
+		WHERE auto_provision_on_signup = TRUE
+		ORDER BY code`
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("list auto-provision plans: %w", err)
+	}
+	defer rows.Close()
+
+	var out []domain.Plan
+	for rows.Next() {
+		var p domain.Plan
+		if err := rows.Scan(
+			&p.ID, &p.Code, &p.DisplayName, &p.Tier, &p.SeatAllowance, &p.TrialDays,
+			&p.AutoProvisionOnSignup,
+		); err != nil {
+			return nil, fmt.Errorf("scan auto-provision plan: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
