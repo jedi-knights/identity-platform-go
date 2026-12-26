@@ -121,6 +121,29 @@ type UserPlansFetcher interface {
 	GetUserPlans(ctx context.Context, userID, activeAccountID string) (planIDs []string, err error)
 }
 
+// UserEntitlementsFetcher is the outbound port for resolving the
+// per-(user × app) entitlement projection auth-server stamps into the
+// id_token's `entitlements` claim per identity-platform-go ADR-0028
+// Decision 2 (hybrid check location — coarse state in claims, quota-
+// bound checks live). Backed by entitlements-service's
+// GET /users/{user_id}/entitlements.
+//
+// Return shape: a map keyed by application code (e.g. "aurora") so
+// resource servers decode one lookup, not a scan. Empty map (nil
+// error) is the "no entitlements" signal — the caller passes it
+// through to omitempty at claim construction and the claim is
+// dropped from the issued token. A non-nil error is a fetch failure;
+// the caller logs and issues the token without the claim, matching
+// UserPlansFetcher's non-fatal fallback so an entitlements-service
+// outage never takes down token issuance.
+//
+// When auth-server is run without AUTH_ENTITLEMENTS_SERVICE_URL the
+// implementation is nil — every strategy behaves as if entitlements-
+// service were unwired and omits the claim.
+type UserEntitlementsFetcher interface {
+	GetUserEntitlements(ctx context.Context, userID string) (map[string]domain.EntitlementClaim, error)
+}
+
 // ClientJWKSFetcher is the outbound port for resolving an RFC 7523
 // client-assertion signing key (ADR-0023). Unlike this platform's own
 // JWKS (one document, fixed at process startup — see

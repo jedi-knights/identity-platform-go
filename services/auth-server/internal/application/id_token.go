@@ -44,6 +44,14 @@ type IDTokenIssuance struct {
 	// empty slice omits the claim via omitempty.
 	PlanIDs []string
 
+	// Entitlements carries the per-(user × app) entitlement projection
+	// identity-platform-go ADR-0028 Decision 2 names as the coarse
+	// claim relying parties read to gate app access (first consumer:
+	// Aurora's workspace middleware). Populated from entitlements-
+	// service GET /users/{user_id}/entitlements via the outbound
+	// UserEntitlementsFetcher. Nil / empty map omits the claim.
+	Entitlements map[string]domain.EntitlementClaim
+
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 }
@@ -96,6 +104,7 @@ func (g *IDTokenGenerator) Generate(_ context.Context, req IDTokenIssuance) (str
 		Name:            req.Name,
 		ActiveAccountID: req.ActiveAccountID,
 		PlanIDs:         append([]string(nil), req.PlanIDs...),
+		Entitlements:    toJWTEntitlements(req.Entitlements),
 	}
 	if !req.AuthTime.IsZero() {
 		claims.AuthTime = req.AuthTime.Unix()
@@ -104,4 +113,28 @@ func (g *IDTokenGenerator) Generate(_ context.Context, req IDTokenIssuance) (str
 		claims.UpdatedAt = req.UpdatedAt.Unix()
 	}
 	return jwtutil.SignIDToken(claims, current.Private, current.KID)
+}
+
+// toJWTEntitlements projects the auth-server domain map onto the
+// jwtutil map that goes on the wire. nil in, nil out — so a caller
+// passing an empty / unresolved entitlements field keeps the claim
+// out of the serialized token via jwtutil.IDClaims' omitempty tag.
+func toJWTEntitlements(in map[string]domain.EntitlementClaim) map[string]jwtutil.EntitlementClaim {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]jwtutil.EntitlementClaim, len(in))
+	for code, ent := range in {
+		out[code] = jwtutil.EntitlementClaim{
+			Status:             ent.Status,
+			PlanCode:           ent.PlanCode,
+			Tier:               ent.Tier,
+			TrialEndsAt:        ent.TrialEndsAt,
+			AccountID:          ent.AccountID,
+			SeatID:             ent.SeatID,
+			Bundles:            append([]string(nil), ent.Bundles...),
+			LagoSubscriptionID: ent.LagoSubscriptionID,
+		}
+	}
+	return out
 }

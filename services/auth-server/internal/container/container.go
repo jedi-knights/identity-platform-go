@@ -85,6 +85,7 @@ func New(ctx context.Context, cfg *config.Config, logger logging.Logger) (*platf
 	platform.Register(c, userClaimsFetcherProvider)
 	platform.Register(c, activeAccountFetcherProvider)
 	platform.Register(c, userPlansFetcherProvider)
+	platform.Register(c, userEntitlementsFetcherProvider)
 	platform.Register(c, idTokenGeneratorProvider)
 	platform.Register(c, permissionsFetcherProvider)
 	platform.Register(c, signingKeySetProvider)
@@ -434,6 +435,20 @@ func userPlansFetcherProvider(ctx context.Context, c *platform.Container) (ports
 	return entitlementsservice.NewUserPlansFetcher(cfg.EntitlementsService.URL, httpClient), nil
 }
 
+// userEntitlementsFetcherProvider wires the ADR-0028 Decision 2
+// outbound port. Nil when AUTH_ENTITLEMENTS_SERVICE_URL is unset —
+// the authorization_code strategy then omits the entitlements claim
+// from the issued id_token, same non-fatal degradation as the plan
+// fetcher.
+func userEntitlementsFetcherProvider(ctx context.Context, c *platform.Container) (ports.UserEntitlementsFetcher, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	httpClient := platform.MustResolve[*http.Client](ctx, c)
+	if cfg.EntitlementsService.URL == "" {
+		return nil, nil
+	}
+	return entitlementsservice.NewUserEntitlementsFetcher(cfg.EntitlementsService.URL, httpClient), nil
+}
+
 // idTokenGeneratorProvider wires the OIDC ID-token generator. Nil when
 // AUTH_JWT_OIDC_ISSUER is empty or the signing alg is HS256 — the
 // authorization_code strategy then keeps the OAuth-only response shape.
@@ -622,9 +637,14 @@ func authorizationCodeStrategyProvider(ctx context.Context, c *platform.Containe
 	// is unset; the issued id_token then omits plan_ids via omitempty
 	// (Epic 8 / E8-S4).
 	userPlansFetcher, _ := platform.Resolve[ports.UserPlansFetcher](ctx, c)
+	// userEntitlementsFetcher is nil-resolved when
+	// AUTH_ENTITLEMENTS_SERVICE_URL is unset; the issued id_token then
+	// omits entitlements via omitempty (ADR-0028 Decision 2).
+	userEntitlementsFetcher, _ := platform.Resolve[ports.UserEntitlementsFetcher](ctx, c)
 	strategy := application.NewAuthorizationCodeStrategy(cw.authenticator, codeRepo, repos.token, repos.refresh, gen, fetcher, claimsFetcher, idTokenGen, ttl, refreshTTL, idTokenTTL, assertionAuth)
 	return strategy.WithActiveAccountFetcher(activeAccountFetcher).
 		WithUserPlansFetcher(userPlansFetcher).
+		WithUserEntitlementsFetcher(userEntitlementsFetcher).
 		WithResourceResolver(resourceResolver(cfg)), nil
 }
 

@@ -716,6 +716,12 @@ type AuthorizationCodeStrategy struct {
 	// contract so an entitlements-service outage never takes down
 	// token issuance.
 	userPlansFetcher ports.UserPlansFetcher
+	// userEntitlementsFetcher resolves the per-(user × app)
+	// entitlement projection for the ID token's ADR-0028 Decision 2
+	// claim. Nil = not wired; tokens issue without the entitlements
+	// claim. Non-fatal on fetch failure for the same reason as
+	// userPlansFetcher.
+	userEntitlementsFetcher ports.UserEntitlementsFetcher
 	// resourceResolver narrows the RFC 8707 resources bound to the code
 	// (ADR-0030). Nil = not wired; a request naming a resource is refused.
 	resourceResolver *ResourceResolver
@@ -781,6 +787,16 @@ func (s *AuthorizationCodeStrategy) WithActiveAccountFetcher(f ports.ActiveAccou
 // id_tokens without the plan_ids claim (claim omitted via omitempty).
 func (s *AuthorizationCodeStrategy) WithUserPlansFetcher(f ports.UserPlansFetcher) *AuthorizationCodeStrategy {
 	s.userPlansFetcher = f
+	return s
+}
+
+// WithUserEntitlementsFetcher wires the ADR-0028 Decision 2 outbound
+// port that resolves the per-(user × app) entitlement projection at
+// token issuance. Chainable; passing nil clears the wiring — the
+// strategy issues id_tokens without the entitlements claim (claim
+// omitted via omitempty).
+func (s *AuthorizationCodeStrategy) WithUserEntitlementsFetcher(f ports.UserEntitlementsFetcher) *AuthorizationCodeStrategy {
+	s.userEntitlementsFetcher = f
 	return s
 }
 
@@ -999,9 +1015,14 @@ func (s *AuthorizationCodeStrategy) maybeIssueIDToken(ctx context.Context, clien
 		// users table instead of calling entitlements-service per
 		// request. Nil when the fetcher is unwired, the user has no
 		// active account, or no plan is active on that account.
-		PlanIDs:   s.resolvePlanIDs(ctx, code.Subject, activeAccountID),
-		IssuedAt:  now,
-		ExpiresAt: now.Add(s.idTokenTTL),
+		PlanIDs: s.resolvePlanIDs(ctx, code.Subject, activeAccountID),
+		// ADR-0028 Decision 2: per-(user × app) entitlement projection
+		// so resource servers gate app access from the claim rather
+		// than a live entitlements-service call. Nil when the fetcher
+		// is unwired or the user has no app entitlements.
+		Entitlements: s.resolveEntitlements(ctx, code.Subject),
+		IssuedAt:     now,
+		ExpiresAt:    now.Add(s.idTokenTTL),
 	}
 	s.populateProfileClaims(ctx, code, &issuance)
 	return s.idTokenGen.Generate(ctx, issuance)
@@ -1041,6 +1062,24 @@ func (s *AuthorizationCodeStrategy) resolvePlanIDs(ctx context.Context, subject,
 		return nil
 	}
 	return ids
+}
+
+// resolveEntitlements queries the outbound port for the per-app
+// entitlement projection (ADR-0028 Decision 2). Returns nil when the
+// port is unwired, the entitlements-service call fails, or the user
+// has no app entitlements — non-fatal in the same way resolvePlanIDs
+// is. Callers pass the result through omitempty at claim-construction
+// time so a nil map drops the entitlements claim from the issued
+// id_token.
+func (s *AuthorizationCodeStrategy) resolveEntitlements(ctx context.Context, subject string) map[string]domain.EntitlementClaim {
+	if s.userEntitlementsFetcher == nil {
+		return nil
+	}
+	ents, err := s.userEntitlementsFetcher.GetUserEntitlements(ctx, subject)
+	if err != nil {
+		return nil
+	}
+	return ents
 }
 
 // populateProfileClaims fetches user claims when the scope set requests them

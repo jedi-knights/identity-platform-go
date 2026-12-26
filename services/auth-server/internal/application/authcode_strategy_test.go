@@ -601,6 +601,63 @@ func TestAuthorizationCodeStrategy_Handle_PlansFetcherErrorIsNonFatal(t *testing
 	}
 }
 
+// fakeUserEntitlementsFetcher is a controllable
+// ports.UserEntitlementsFetcher stand-in. Mirrors fakeUserPlansFetcher
+// so the strategy tests document both fetchers side-by-side.
+type fakeUserEntitlementsFetcher struct {
+	resp map[string]domain.EntitlementClaim
+	err  error
+	// gotUserID records the arg the strategy passed so tests can
+	// assert the fetcher saw code.Subject.
+	gotUserID string
+}
+
+func (f *fakeUserEntitlementsFetcher) GetUserEntitlements(_ context.Context, userID string) (map[string]domain.EntitlementClaim, error) {
+	f.gotUserID = userID
+	return f.resp, f.err
+}
+
+// TestAuthorizationCodeStrategy_Handle_CallsUserEntitlementsFetcher
+// pins the strategy-to-fetcher integration point for the ADR-0028
+// Decision 2 entitlements claim.
+func TestAuthorizationCodeStrategy_Handle_CallsUserEntitlementsFetcher(t *testing.T) {
+	f := newAuthCodeFixturesWithIDToken(t)
+	ef := &fakeUserEntitlementsFetcher{resp: map[string]domain.EntitlementClaim{
+		"aurora": {Status: "trialing", PlanCode: "aurora-pro"},
+	}}
+	f.strategy.WithUserEntitlementsFetcher(ef)
+
+	if _, err := f.strategy.Handle(context.Background(), f.req); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if ef.gotUserID != "user-1" {
+		t.Errorf("fetcher.userID = %q, want user-1 (code subject)", ef.gotUserID)
+	}
+}
+
+// TestAuthorizationCodeStrategy_Handle_UnwiredEntitlementsFetcherIsNonFatal
+// pins the degradation contract for the entitlements path.
+func TestAuthorizationCodeStrategy_Handle_UnwiredEntitlementsFetcherIsNonFatal(t *testing.T) {
+	f := newAuthCodeFixturesWithIDToken(t)
+	// Deliberately do NOT wire the entitlements fetcher.
+
+	if _, err := f.strategy.Handle(context.Background(), f.req); err != nil {
+		t.Fatalf("Handle must succeed with unwired entitlements fetcher: %v", err)
+	}
+}
+
+// TestAuthorizationCodeStrategy_Handle_EntitlementsFetcherErrorIsNonFatal
+// pins the non-fatal fallback contract.
+func TestAuthorizationCodeStrategy_Handle_EntitlementsFetcherErrorIsNonFatal(t *testing.T) {
+	f := newAuthCodeFixturesWithIDToken(t)
+	ef := &fakeUserEntitlementsFetcher{err: errors.New("entitlements-service down")}
+	f.strategy.WithUserEntitlementsFetcher(ef)
+
+	if _, err := f.strategy.Handle(context.Background(), f.req); err != nil {
+		t.Fatalf("Handle must succeed despite entitlements fetcher error: %v", err)
+	}
+}
+
 // --- ADR-0030 / RFC 8707: redemption narrows within the code's resources ---
 
 // reseedCodeWithResources replaces the fixture's seeded code with one bound
