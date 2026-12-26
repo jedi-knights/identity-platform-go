@@ -561,11 +561,13 @@ func (s *AccountService) ActivatePlan(ctx context.Context, req ActivatePlanReque
 	if err != nil {
 		return nil, fmt.Errorf("resolving plan code %q: %w", req.PlanCode, err)
 	}
+	validFrom := s.now()
 	row, created, err := s.plans.ActivateAccountPlan(ctx, ports.ActivateAccountPlanInput{
 		AccountID:          req.AccountID,
 		PlanID:             plan.ID,
 		LagoSubscriptionID: req.LagoSubscriptionID,
-		ValidFrom:          s.now(),
+		ValidFrom:          validFrom,
+		TrialEndsAt:        resolveTrialEndsAt(plan, validFrom),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("activating account plan: %w", err)
@@ -651,6 +653,18 @@ func (s *AccountService) emitAccountCreated(ctx context.Context, acc *domain.Acc
 
 // emitShellAccountCreated emits the ADR-0018 account_shell_created
 // event. Fires only on the insert path (not on idempotent replay).
+// resolveTrialEndsAt turns the plan's trial window into an absolute
+// timestamp pinned at ValidFrom. Returns nil when the plan has no
+// trial (plan.TrialDays == 0). Kept small and side-effect-free so
+// ActivatePlan stays inside the gocyclo budget.
+func resolveTrialEndsAt(plan *domain.Plan, validFrom time.Time) *time.Time {
+	if plan == nil || plan.TrialDays <= 0 {
+		return nil
+	}
+	t := validFrom.Add(time.Duration(plan.TrialDays) * 24 * time.Hour)
+	return &t
+}
+
 // ActorType is "service" (not "user") because the portal admin
 // surface is machine-to-machine — no end-user has yet claimed the
 // shell. Attrs carry the Stripe customer id so downstream reconcilers

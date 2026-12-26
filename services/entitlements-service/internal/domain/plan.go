@@ -12,6 +12,14 @@ type Plan struct {
 	DisplayName   string
 	Tier          string
 	SeatAllowance int
+	// TrialDays is the number of whole days a fresh activation of
+	// this plan stays in "trialing" state before Lago starts billing.
+	// 0 = no trial (every free plan and any add-on that bills from
+	// day one). ActivatePlan resolves this to an absolute
+	// AccountPlan.TrialEndsAt at row-creation time so a later catalog
+	// edit does not retroactively shorten or lengthen a live user's
+	// trial.
+	TrialDays int
 }
 
 // AccountPlan is one row of the account_plans table — the mapping of
@@ -31,6 +39,27 @@ type AccountPlan struct {
 	ValidFrom          time.Time
 	ValidUntil         *time.Time
 	LagoSubscriptionID string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// TrialEndsAt is the absolute timestamp the trial ends and Lago
+	// starts billing. nil means the plan has no trial (plan.TrialDays
+	// was 0 at activation). Pinned at activation time — a catalog
+	// change to the plan's trial window does not retroactively move
+	// this value for live rows, preserving the deal the user signed up
+	// under.
+	TrialEndsAt *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// InTrial reports whether the account-plan row is currently within
+// its trial window at the given moment. False when there is no trial
+// (TrialEndsAt == nil) or the trial has expired.
+func (p AccountPlan) InTrial(now time.Time) bool {
+	return p.TrialEndsAt != nil && now.Before(*p.TrialEndsAt)
+}
+
+// TrialExpired reports the inverse of InTrial *for rows that actually
+// had a trial*. A plan without a trial returns false (neither trialing
+// nor trial-expired).
+func (p AccountPlan) TrialExpired(now time.Time) bool {
+	return p.TrialEndsAt != nil && !now.Before(*p.TrialEndsAt)
 }

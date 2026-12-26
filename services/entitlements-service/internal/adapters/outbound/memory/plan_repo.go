@@ -2,12 +2,24 @@ package memory
 
 import (
 	"context"
+	"time"
 
 	"github.com/jedi-knights/go-platform/apperrors"
 
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/domain"
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/ports"
 )
+
+// cloneTimePtr returns a copy of the pointed-to time, or nil for nil.
+// Prevents the caller from mutating the stored row's TrialEndsAt by
+// swapping the pointer out from under us.
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	out := *t
+	return &out
+}
 
 // Compile-time assertion that AccountRepository satisfies PlanRepository.
 // Declared here so the plan-catalog surface stays discoverable next to
@@ -79,6 +91,7 @@ func (r *AccountRepository) ActivateAccountPlan(_ context.Context, in ports.Acti
 		PlanID:             in.PlanID,
 		ValidFrom:          in.ValidFrom,
 		LagoSubscriptionID: in.LagoSubscriptionID,
+		TrialEndsAt:        cloneTimePtr(in.TrialEndsAt),
 		CreatedAt:          in.ValidFrom,
 		UpdatedAt:          in.ValidFrom,
 	}
