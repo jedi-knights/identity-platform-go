@@ -27,12 +27,12 @@ func (r *AccountRepository) FindPlanByCode(ctx context.Context, code string) (*d
 		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "plan code is required")
 	}
 	const q = `
-		SELECT id, code, display_name, tier, seat_allowance
+		SELECT id, code, display_name, tier, seat_allowance, trial_days
 		FROM plans
 		WHERE code = $1`
 	var p domain.Plan
 	err := r.pool.QueryRow(ctx, q, code).Scan(
-		&p.ID, &p.Code, &p.DisplayName, &p.Tier, &p.SeatAllowance,
+		&p.ID, &p.Code, &p.DisplayName, &p.Tier, &p.SeatAllowance, &p.TrialDays,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperrors.New(apperrors.ErrCodeNotFound, "plan not found: "+code)
@@ -111,6 +111,7 @@ func findActiveAccountPlan(ctx context.Context, tx pgx.Tx, accountID string) (*d
 	const q = `
 		SELECT id, account_id, plan_id, valid_from, valid_until,
 		       COALESCE(lago_subscription_id, ''),
+		       trial_ends_at,
 		       created_at, updated_at
 		FROM account_plans
 		WHERE account_id = $1 AND valid_until IS NULL
@@ -118,7 +119,7 @@ func findActiveAccountPlan(ctx context.Context, tx pgx.Tx, accountID string) (*d
 	row := &domain.AccountPlan{}
 	err := tx.QueryRow(ctx, q, accountID).Scan(
 		&row.ID, &row.AccountID, &row.PlanID, &row.ValidFrom, &row.ValidUntil,
-		&row.LagoSubscriptionID, &row.CreatedAt, &row.UpdatedAt,
+		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -135,17 +136,20 @@ func findActiveAccountPlan(ctx context.Context, tx pgx.Tx, accountID string) (*d
 // treats optional identifiers.
 func insertAccountPlan(ctx context.Context, tx pgx.Tx, in ports.ActivateAccountPlanInput) (*domain.AccountPlan, error) {
 	const q = `
-		INSERT INTO account_plans (account_id, plan_id, valid_from, lago_subscription_id)
-		VALUES ($1, $2, $3, NULLIF($4, ''))
+		INSERT INTO account_plans (
+			account_id, plan_id, valid_from, lago_subscription_id, trial_ends_at
+		)
+		VALUES ($1, $2, $3, NULLIF($4, ''), $5)
 		RETURNING id, account_id, plan_id, valid_from, valid_until,
 		          COALESCE(lago_subscription_id, ''),
+		          trial_ends_at,
 		          created_at, updated_at`
 	row := &domain.AccountPlan{}
 	err := tx.QueryRow(ctx, q,
-		in.AccountID, in.PlanID, in.ValidFrom, in.LagoSubscriptionID,
+		in.AccountID, in.PlanID, in.ValidFrom, in.LagoSubscriptionID, in.TrialEndsAt,
 	).Scan(
 		&row.ID, &row.AccountID, &row.PlanID, &row.ValidFrom, &row.ValidUntil,
-		&row.LagoSubscriptionID, &row.CreatedAt, &row.UpdatedAt,
+		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("insert account_plans: %w", err)

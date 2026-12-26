@@ -15,11 +15,17 @@ import (
 // ActivateAccountPlan. ValidFrom is passed in from the application layer
 // (not defaulted at the adapter) so tests can pin a deterministic
 // timestamp and the write matches the audit event's timestamp exactly.
+//
+// TrialEndsAt is the resolved trial-expiry timestamp (ValidFrom +
+// plan.TrialDays days) when the plan has a trial, or nil otherwise.
+// Computed at the application layer so adapters stay side-effect-free
+// — the catalog read and the clock live in one place.
 type ActivateAccountPlanInput struct {
 	AccountID          string
 	PlanID             string
 	LagoSubscriptionID string
 	ValidFrom          time.Time
+	TrialEndsAt        *time.Time
 }
 
 // PlanRepository reads the plan catalog and writes account_plans rows.

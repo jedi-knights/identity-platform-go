@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jedi-knights/go-platform/apperrors"
 	"github.com/jedi-knights/go-platform/audit"
@@ -128,6 +129,64 @@ func TestActivatePlan_UnknownPlanCode(t *testing.T) {
 	})
 	if err == nil || !apperrors.IsNotFound(err) {
 		t.Errorf("expected not-found, got %v", err)
+	}
+}
+
+func TestActivatePlan_TrialDaysResolvesTrialEndsAt(t *testing.T) {
+	// Arrange
+	repo := memory.NewAccountRepository()
+	repo.AddPlan(domain.Plan{
+		ID: "plan-aurora-pro", Code: "aurora-pro",
+		DisplayName: "Aurora Pro", Tier: "addon", SeatAllowance: 1,
+		TrialDays: 7,
+	})
+	frozen := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	svc := application.NewAccountService(repo).
+		WithAudit(audit.New(&captureSink{}), "entitlements-service").
+		WithPlans(repo).
+		WithClock(func() time.Time { return frozen })
+	accountID := account(t, svc, "u-trial", "trial@example.com")
+
+	// Act
+	res, err := svc.ActivatePlan(context.Background(), application.ActivatePlanRequest{
+		AccountID: accountID, PlanCode: "aurora-pro",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("ActivatePlan: %v", err)
+	}
+	if res.Row.TrialEndsAt == nil {
+		t.Fatal("expected TrialEndsAt to be set when plan.TrialDays > 0")
+	}
+	want := frozen.Add(7 * 24 * time.Hour)
+	if !res.Row.TrialEndsAt.Equal(want) {
+		t.Errorf("TrialEndsAt = %v, want %v", res.Row.TrialEndsAt, want)
+	}
+	if !res.Row.InTrial(frozen) {
+		t.Error("expected InTrial(now) to be true immediately after activation")
+	}
+	if !res.Row.TrialExpired(want.Add(time.Nanosecond)) {
+		t.Error("expected TrialExpired to flip true past the trial end")
+	}
+}
+
+func TestActivatePlan_ZeroTrialDaysLeavesTrialEndsAtNil(t *testing.T) {
+	// Arrange: touchline-free has no trial — baseline shape.
+	svc, _, _ := newSvcWithPlan("touchline-free")
+	accountID := account(t, svc, "u-no-trial", "notrial@example.com")
+
+	// Act
+	res, err := svc.ActivatePlan(context.Background(), application.ActivatePlanRequest{
+		AccountID: accountID, PlanCode: "touchline-free",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("ActivatePlan: %v", err)
+	}
+	if res.Row.TrialEndsAt != nil {
+		t.Errorf("TrialEndsAt = %v, want nil for plan with TrialDays=0", res.Row.TrialEndsAt)
 	}
 }
 
