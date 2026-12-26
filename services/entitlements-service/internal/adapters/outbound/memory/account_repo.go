@@ -58,6 +58,12 @@ type AccountRepository struct {
 	// set) would move the row into a history slice, but E5-S2 only
 	// activates fresh plans so we never write ValidUntil here.
 	accountPlans map[string]*domain.AccountPlan // account ID -> active row
+	// appEntitlements is the fixture-seeded entitlement rows per user
+	// that ListAppEntitlementsByUser returns. The memory adapter holds
+	// no bundle/resource catalog so tests pre-shape the rows directly;
+	// the postgres adapter materialises these from the real catalog
+	// join. Not part of any port.
+	appEntitlements map[string][]domain.AppEntitlement // user_id -> entitlements
 }
 
 // NewAccountRepository returns an empty in-memory account repository.

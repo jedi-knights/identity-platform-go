@@ -147,6 +147,24 @@ type SeatRepository interface {
 	SwapOwner(ctx context.Context, accountID, oldOwnerUserID, newOwnerUserID string) error
 }
 
+// EntitlementRepository reads the per-(user × app) entitlement
+// projection auth-server needs at token-issuance time. Separate port
+// (not folded into AccountRepository) so a future read-replica hop,
+// cache layer, or dedicated read model can swap in without touching
+// the account/seat write surface.
+//
+// Rows carry the raw ingredients (TrialEndsAt, LagoSubscriptionID) but
+// NOT the derived Status — the application layer applies
+// [domain.ComputeEntitlementStatus] with its injected clock so the
+// trial boundary is evaluated at one point in the call graph.
+type EntitlementRepository interface {
+	// ListAppEntitlementsByUser returns every (user × app) row the user
+	// has access to through one of their active seats + account plans.
+	// Empty slice (nil error) when the user has no entitlements.
+	// Ordered by AppCode so callers see a stable listing.
+	ListAppEntitlementsByUser(ctx context.Context, userID string) ([]domain.AppEntitlement, error)
+}
+
 // InviteRepository persists account invites — the sending half of the
 // invite flow (E7-S2). The accepting half lives in a follow-up story.
 type InviteRepository interface {

@@ -28,11 +28,12 @@ const DefaultTransferOwnershipMaxAuthAge = 5 * time.Minute
 // (E7-S4), the ownership-transfer flow (E7-S5), the plan-activation
 // flow (E5-S2), and emits ADR-0018 audit events per ADR-0019.
 type AccountService struct {
-	repo    ports.AccountRepository
-	seats   ports.SeatRepository
-	plans   ports.PlanRepository
-	emitter audit.Emitter
-	service string
+	repo         ports.AccountRepository
+	seats        ports.SeatRepository
+	plans        ports.PlanRepository
+	entitlements ports.EntitlementRepository
+	emitter      audit.Emitter
+	service      string
 	// transferMaxAuthAge is the fresh-authentication ceiling the
 	// TransferOwnership pre-check enforces (E7-S5 AC). Zero disables
 	// the check — reserved for tests that need to bypass the freshness
@@ -510,6 +511,50 @@ func (s *AccountService) WithPlans(plans ports.PlanRepository) *AccountService {
 	}
 	s.plans = plans
 	return s
+}
+
+// WithEntitlements wires the entitlement read port so
+// ListEntitlementsForUser can resolve the per-(user × app) projection
+// the auth-server claim enricher reads at token-issuance time. Nil is
+// rejected so a mis-composed container fails at startup rather than at
+// the first claim-enrichment request.
+func (s *AccountService) WithEntitlements(entitlements ports.EntitlementRepository) *AccountService {
+	if entitlements == nil {
+		panic("application: WithEntitlements called with nil entitlements repository")
+	}
+	s.entitlements = entitlements
+	return s
+}
+
+// ListEntitlementsForUser returns the per-app entitlement projection
+// for userID. Rows come from the entitlement repository with the raw
+// catalog join (plan, trial window, bundles) populated; this method
+// derives [domain.EntitlementStatus] from the row's TrialEndsAt +
+// LagoSubscriptionID + the injected clock so the trial boundary is
+// evaluated at exactly one point in the call graph.
+//
+// Empty slice (nil error) when the user has no app entitlements — a
+// just-signed-up user with no seats, or a user whose only seat is on
+// an account with no active plan. ErrCodeBadRequest on an empty
+// userID. ErrCodeInternal if the repository was never wired.
+func (s *AccountService) ListEntitlementsForUser(ctx context.Context, userID string) ([]domain.AppEntitlement, error) {
+	if userID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "user_id is required")
+	}
+	if s.entitlements == nil {
+		return nil, apperrors.New(apperrors.ErrCodeInternal, "entitlement repository not configured")
+	}
+	rows, err := s.entitlements.ListAppEntitlementsByUser(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("listing entitlements for %q: %w", userID, err)
+	}
+	now := s.now()
+	for i := range rows {
+		rows[i].Status = domain.ComputeEntitlementStatus(
+			rows[i].TrialEndsAt, rows[i].LagoSubscriptionID, now,
+		)
+	}
+	return rows, nil
 }
 
 // ActivatePlanRequest is the shape the HTTP handler forwards to
