@@ -111,9 +111,14 @@ func accountServiceProvider(ctx context.Context, c *platform.Container) (*applic
 	if !ok {
 		return nil, fmt.Errorf("account repository does not satisfy PlanRepository")
 	}
+	entitlements, ok := repo.(ports.EntitlementRepository)
+	if !ok {
+		return nil, fmt.Errorf("account repository does not satisfy EntitlementRepository")
+	}
 	return application.NewAccountService(repo).
 		WithAudit(emitter, "entitlements-service").
-		WithPlans(plans), nil
+		WithPlans(plans).
+		WithEntitlements(entitlements), nil
 }
 
 // emailSenderProvider selects the outbound email adapter per the
