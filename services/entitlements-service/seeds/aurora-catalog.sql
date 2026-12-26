@@ -91,14 +91,15 @@ ON CONFLICT (bundle_id, resource_id) DO NOTHING;
 -- no multi-seat accounts. trial_days=7 pins the trial window the
 -- landing advertises.
 
-INSERT INTO plans (code, display_name, tier, seat_allowance, trial_days) VALUES
-  ('aurora-pro', 'Aurora Pro', 'addon', 1, 7)
+INSERT INTO plans (code, display_name, tier, seat_allowance, trial_days, auto_provision_on_signup) VALUES
+  ('aurora-pro', 'Aurora Pro', 'addon', 1, 7, TRUE)
 ON CONFLICT (code) DO UPDATE SET
-  display_name   = EXCLUDED.display_name,
-  tier           = EXCLUDED.tier,
-  seat_allowance = EXCLUDED.seat_allowance,
-  trial_days     = EXCLUDED.trial_days,
-  updated_at     = now();
+  display_name             = EXCLUDED.display_name,
+  tier                     = EXCLUDED.tier,
+  seat_allowance           = EXCLUDED.seat_allowance,
+  trial_days               = EXCLUDED.trial_days,
+  auto_provision_on_signup = EXCLUDED.auto_provision_on_signup,
+  updated_at               = now();
 
 INSERT INTO plan_bundles (plan_id, bundle_id)
 SELECT p.id, b.id

@@ -19,6 +19,7 @@ func NewRouter(h *Handler, logger logging.Logger) http.Handler {
 	mux.HandleFunc("POST /accounts/{account_id}/invites", h.CreateInvite)
 	mux.HandleFunc("GET /users/{user_id}/seats", h.ListUserSeats)
 	mux.HandleFunc("GET /users/{user_id}/entitlements", h.ListUserEntitlements)
+	mux.HandleFunc("POST /users/{user_id}/auto-provision", h.AutoProvisionUser)
 	mux.HandleFunc("DELETE /accounts/{account_id}/seats/{user_id}", h.RemoveSeat)
 	mux.HandleFunc("POST /accounts/{account_id}/transfer-ownership", h.TransferOwnership)
 	mux.HandleFunc("POST /accounts/{account_id}/plans", h.ActivatePlan)

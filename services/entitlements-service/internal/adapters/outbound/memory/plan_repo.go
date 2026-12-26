@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/jedi-knights/go-platform/apperrors"
@@ -123,6 +124,23 @@ func (r *AccountRepository) mirrorActivePlanLocked(accountID, planID string) {
 			return
 		}
 	}
+}
+
+// ListAutoProvisionPlans returns every seeded plan with the
+// auto_provision_on_signup flag set. Mirrors the postgres adapter's
+// stable-order contract (sorted by Code ascending) so tests can
+// compare slices positionally.
+func (r *AccountRepository) ListAutoProvisionPlans(_ context.Context) ([]domain.Plan, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []domain.Plan
+	for _, p := range r.plans {
+		if p.AutoProvisionOnSignup {
+			out = append(out, *p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
+	return out, nil
 }
 
 // validateActivateInput enforces wire-boundary shape rules so

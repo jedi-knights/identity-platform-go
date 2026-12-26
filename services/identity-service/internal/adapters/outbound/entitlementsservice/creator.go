@@ -74,6 +74,42 @@ func (c *Creator) CreatePersonalAccount(ctx context.Context, userID, email strin
 	return parseCreateResponse(resp)
 }
 
+// AutoProvisionDefaultPlans POSTs to entitlements-service's
+// /users/{user_id}/auto-provision. The response body carries the
+// activated / skipped plan codes but this method discards them —
+// Register logs + continues on error, and the next token-issuance
+// claim-enrichment pass reads whatever ended up in account_plans.
+//
+// The interim RBAC bridge on entitlements-service requires
+// X-Requester-User-ID to match the path {user_id}; identity-service
+// sends userID itself, matching the pattern auth-server's outbound
+// adapters use.
+func (c *Creator) AutoProvisionDefaultPlans(ctx context.Context, userID string) (retErr error) {
+	if userID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "user_id is required")
+	}
+	url := c.baseURL + "/users/" + userID + "/auto-provision"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	if err != nil {
+		return apperrors.Wrap(apperrors.ErrCodeInternal, "building auto-provision request", err)
+	}
+	req.Header.Set("X-Requester-User-ID", userID)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return apperrors.Wrap(apperrors.ErrCodeInternal, "entitlements-service unavailable", err)
+	}
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil && retErr == nil {
+			retErr = apperrors.Wrap(apperrors.ErrCodeInternal, "closing auto-provision response body", cerr)
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		return apperrors.New(apperrors.ErrCodeInternal,
+			fmt.Sprintf("entitlements-service auto-provision returned %d", resp.StatusCode))
+	}
+	return nil
+}
+
 // parseCreateResponse decodes the success body or maps the error status.
 // Split out to keep CreatePersonalAccount within the project's
 // cyclomatic-complexity budget.

@@ -740,3 +740,70 @@ func (s *AccountService) emitShellAccountCreated(ctx context.Context, acc *domai
 	}
 	return nil
 }
+
+// AutoProvisionResult reports which plans AutoProvisionDefaultPlans
+// activated. Activated carries the plan codes that newly became
+// active on this call; Skipped carries codes that were already
+// active (idempotent replays) so the caller can distinguish
+// "first-time provision" from "second signup hook fire" without
+// re-reading account_plans.
+type AutoProvisionResult struct {
+	AccountID string
+	Activated []string
+	Skipped   []string
+}
+
+// AutoProvisionDefaultPlans attaches every catalog plan with
+// auto_provision_on_signup = TRUE to userID's personal account.
+// Idempotent: a repeat call returns the previously-activated plans
+// in Skipped and (if the catalog changed) any newly-flagged plans in
+// Activated.
+//
+// Fails loudly on a missing personal account (ErrCodeNotFound) or an
+// unwired plan repository (ErrCodeInternal). A per-plan ActivatePlan
+// failure stops the loop and returns what was activated so far —
+// partial progress is preserved and a retry picks up where the
+// previous call failed.
+func (s *AccountService) AutoProvisionDefaultPlans(ctx context.Context, userID string) (*AutoProvisionResult, error) {
+	if userID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "user_id is required")
+	}
+	if s.plans == nil {
+		return nil, apperrors.New(apperrors.ErrCodeInternal, "plan repository not configured")
+	}
+	acc, err := s.repo.FindByUserID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving personal account for %q: %w", userID, err)
+	}
+	flagged, err := s.plans.ListAutoProvisionPlans(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing auto-provision plans: %w", err)
+	}
+	res := &AutoProvisionResult{AccountID: acc.ID}
+	for _, p := range flagged {
+		if err := s.activateOne(ctx, acc.ID, p.Code, res); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// activateOne runs the inner body of the AutoProvisionDefaultPlans
+// loop. Extracted so the parent function stays inside the gocyclo
+// budget — the activation branch plus the Created/Skipped bucketing
+// alone pushes the loop body over.
+func (s *AccountService) activateOne(ctx context.Context, accountID, planCode string, res *AutoProvisionResult) error {
+	activation, err := s.ActivatePlan(ctx, ActivatePlanRequest{
+		AccountID: accountID,
+		PlanCode:  planCode,
+	})
+	if err != nil {
+		return fmt.Errorf("auto-provisioning %q: %w", planCode, err)
+	}
+	if activation.Created {
+		res.Activated = append(res.Activated, planCode)
+	} else {
+		res.Skipped = append(res.Skipped, planCode)
+	}
+	return nil
+}

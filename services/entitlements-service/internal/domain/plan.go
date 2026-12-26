@@ -20,6 +20,14 @@ type Plan struct {
 	// edit does not retroactively shorten or lengthen a live user's
 	// trial.
 	TrialDays int
+	// AutoProvisionOnSignup flags the plan for automatic activation on
+	// a new user's personal account at signup time. identity-service
+	// calls POST /users/{user_id}/auto-provision after creating the
+	// personal account; the handler enumerates every plan with this
+	// flag and calls ActivatePlan for each (idempotent). Default
+	// FALSE so legacy catalog rows preserve their non-provisioning
+	// shape — only aurora-pro is TRUE today.
+	AutoProvisionOnSignup bool
 }
 
 // AccountPlan is one row of the account_plans table — the mapping of

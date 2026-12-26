@@ -498,10 +498,14 @@ func assertUserAuthenticationFailedEvent(t *testing.T, e audit.Event, wantSubjec
 
 // stubEntitlementsCreator records calls and returns a canned account ID.
 // When err is set, CreatePersonalAccount returns it.
+// autoProvisionErr lets a test exercise the non-fatal fallback contract
+// without affecting CreatePersonalAccount.
 type stubEntitlementsCreator struct {
-	returnedID  string
-	returnedErr error
-	calls       []struct{ UserID, Email string }
+	returnedID       string
+	returnedErr      error
+	autoProvisionErr error
+	calls            []struct{ UserID, Email string }
+	autoProvCalls    []string // userIDs AutoProvisionDefaultPlans saw
 }
 
 func (s *stubEntitlementsCreator) CreatePersonalAccount(_ context.Context, userID, email string) (string, error) {
@@ -510,6 +514,11 @@ func (s *stubEntitlementsCreator) CreatePersonalAccount(_ context.Context, userI
 		return "", s.returnedErr
 	}
 	return s.returnedID, nil
+}
+
+func (s *stubEntitlementsCreator) AutoProvisionDefaultPlans(_ context.Context, userID string) error {
+	s.autoProvCalls = append(s.autoProvCalls, userID)
+	return s.autoProvisionErr
 }
 
 func TestRegister_CallsEntitlementsAndReturnsAccountID(t *testing.T) {
@@ -592,6 +601,69 @@ func TestRegister_EntitlementsFailureSurfaces(t *testing.T) {
 	}
 	if !errors.Is(err, entErr) {
 		t.Errorf("expected wrapped entitlements error, got %v", err)
+	}
+}
+
+// TestRegister_CallsAutoProvisionDefaultPlans pins the signup
+// auto-provision hook: Register must call the fetcher with the new
+// user's id so catalog plans flagged auto_provision_on_signup=TRUE
+// (today: aurora-pro, 7-day trial) activate at signup time.
+func TestRegister_CallsAutoProvisionDefaultPlans(t *testing.T) {
+	// Arrange
+	repo := newMockUserRepo()
+	hasher := &mockHasher{}
+	stub := &stubEntitlementsCreator{returnedID: "acc-abc"}
+	svc := application.NewAuthService(repo, hasher).WithEntitlements(stub)
+
+	// Act
+	resp, err := svc.Register(context.Background(), domain.RegisterRequest{
+		Email:    "trial@example.com",
+		Password: "pw",
+		Name:     "Trial",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if len(stub.autoProvCalls) != 1 {
+		t.Fatalf("expected 1 auto-provision call, got %d", len(stub.autoProvCalls))
+	}
+	if stub.autoProvCalls[0] != resp.UserID {
+		t.Errorf("auto-provision called with %q, want %q", stub.autoProvCalls[0], resp.UserID)
+	}
+}
+
+// TestRegister_AutoProvisionFailureIsNonFatal pins the degradation
+// contract: an entitlements-service hiccup on the auto-provision POST
+// must NOT block signup. The user + personal account still exist and
+// the caller sees a successful RegisterResponse.
+func TestRegister_AutoProvisionFailureIsNonFatal(t *testing.T) {
+	// Arrange
+	repo := newMockUserRepo()
+	hasher := &mockHasher{}
+	stub := &stubEntitlementsCreator{
+		returnedID:       "acc-abc",
+		autoProvisionErr: errors.New("simulated auto-provision failure"),
+	}
+	svc := application.NewAuthService(repo, hasher).WithEntitlements(stub)
+
+	// Act
+	resp, err := svc.Register(context.Background(), domain.RegisterRequest{
+		Email:    "trial@example.com",
+		Password: "pw",
+		Name:     "Trial",
+	})
+
+	// Assert
+	if err != nil {
+		t.Fatalf("Register must succeed despite auto-provision error: %v", err)
+	}
+	if resp.AccountID != "acc-abc" {
+		t.Errorf("AccountID = %q, want acc-abc", resp.AccountID)
+	}
+	if len(stub.autoProvCalls) != 1 {
+		t.Errorf("expected auto-provision to be attempted, got %d calls", len(stub.autoProvCalls))
 	}
 }
 
