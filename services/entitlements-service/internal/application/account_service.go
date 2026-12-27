@@ -44,6 +44,10 @@ type AccountService struct {
 	// reads. Overridable in tests via WithClock so a fixed instant
 	// pins auth-age arithmetic without sleep-based races.
 	now func() time.Time
+	// lagoWebhookSecret is the HMAC-SHA256 key the HTTP adapter uses
+	// to authenticate inbound Lago webhook payloads. Empty = unwired
+	// (the handler then fails closed with 503).
+	lagoWebhookSecret string
 }
 
 // NewAccountService constructs an AccountService with a no-op audit
@@ -639,7 +643,7 @@ func (s *AccountService) ListEntitlementsForUser(ctx context.Context, userID str
 	now := s.now()
 	for i := range rows {
 		rows[i].Status = domain.ComputeEntitlementStatus(
-			rows[i].TrialEndsAt, rows[i].LagoSubscriptionID, now,
+			rows[i].TrialEndsAt, rows[i].LagoSubscriptionID, rows[i].LagoStatus, now,
 		)
 	}
 	return rows, nil

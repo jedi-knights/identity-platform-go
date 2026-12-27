@@ -114,6 +114,7 @@ func findActiveAccountPlan(ctx context.Context, tx pgx.Tx, accountID string) (*d
 		SELECT id, account_id, plan_id, valid_from, valid_until,
 		       COALESCE(lago_subscription_id, ''),
 		       trial_ends_at,
+		       COALESCE(lago_status, ''),
 		       created_at, updated_at
 		FROM account_plans
 		WHERE account_id = $1 AND valid_until IS NULL
@@ -121,7 +122,7 @@ func findActiveAccountPlan(ctx context.Context, tx pgx.Tx, accountID string) (*d
 	row := &domain.AccountPlan{}
 	err := tx.QueryRow(ctx, q, accountID).Scan(
 		&row.ID, &row.AccountID, &row.PlanID, &row.ValidFrom, &row.ValidUntil,
-		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.CreatedAt, &row.UpdatedAt,
+		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.LagoStatus, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -151,7 +152,7 @@ func insertAccountPlan(ctx context.Context, tx pgx.Tx, in ports.ActivateAccountP
 		in.AccountID, in.PlanID, in.ValidFrom, in.LagoSubscriptionID, in.TrialEndsAt,
 	).Scan(
 		&row.ID, &row.AccountID, &row.PlanID, &row.ValidFrom, &row.ValidUntil,
-		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.CreatedAt, &row.UpdatedAt,
+		&row.LagoSubscriptionID, &row.TrialEndsAt, &row.LagoStatus, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("insert account_plans: %w", err)
@@ -173,6 +174,39 @@ func validateActivateInputPG(in ports.ActivateAccountPlanInput) error {
 		return apperrors.New(apperrors.ErrCodeBadRequest, "valid_from is required")
 	}
 	return nil
+}
+
+// UpdateLagoStatusBySubscriptionID writes lagoStatus onto the active
+// account_plan whose lago_subscription_id matches, and returns the
+// row's account_id (empty when no match). Empty is the normal state
+// for events from a shell account whose plan has not yet been
+// activated locally; the webhook handler converts empty into a 200
+// OK rather than a 404 to avoid Lago's retry loop.
+//
+// Empty inputs are rejected as bad-request; the CHECK constraint on
+// account_plans.lago_status enforces the enum at the DB so a bad value
+// here surfaces as a pg error rather than a silent miswrite.
+func (r *AccountRepository) UpdateLagoStatusBySubscriptionID(ctx context.Context, lagoSubscriptionID, lagoStatus string) (string, error) {
+	if lagoSubscriptionID == "" {
+		return "", apperrors.New(apperrors.ErrCodeBadRequest, "lago_subscription_id is required")
+	}
+	if lagoStatus == "" {
+		return "", apperrors.New(apperrors.ErrCodeBadRequest, "lago_status is required")
+	}
+	const q = `
+		UPDATE account_plans
+		SET lago_status = $2, updated_at = NOW()
+		WHERE lago_subscription_id = $1 AND valid_until IS NULL
+		RETURNING account_id`
+	var accountID string
+	err := r.pool.QueryRow(ctx, q, lagoSubscriptionID, lagoStatus).Scan(&accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("update lago_status by subscription id: %w", err)
+	}
+	return accountID, nil
 }
 
 // ListAutoProvisionPlans returns every plan with

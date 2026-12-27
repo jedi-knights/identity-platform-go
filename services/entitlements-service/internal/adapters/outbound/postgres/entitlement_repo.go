@@ -36,6 +36,7 @@ func (r *AccountRepository) ListAppEntitlementsByUser(ctx context.Context, userI
 		       p.tier                                    AS tier,
 		       ap.trial_ends_at                          AS trial_ends_at,
 		       COALESCE(ap.lago_subscription_id, '')     AS lago_subscription_id,
+		       COALESCE(ap.lago_status, '')              AS lago_status,
 		       ARRAY_AGG(DISTINCT b.code ORDER BY b.code) AS bundles
 		FROM account_seats s
 		JOIN accounts a           ON a.id = s.account_id
@@ -47,7 +48,7 @@ func (r *AccountRepository) ListAppEntitlementsByUser(ctx context.Context, userI
 		JOIN resources r          ON r.id = br.resource_id AND r.category = 'app'
 		WHERE s.user_id = $1
 		GROUP BY r.code, a.id, s.id, p.code, p.tier,
-		         ap.trial_ends_at, ap.lago_subscription_id
+		         ap.trial_ends_at, ap.lago_subscription_id, ap.lago_status
 		ORDER BY r.code`
 	rows, err := r.pool.Query(ctx, q, userID)
 	if err != nil {
@@ -61,7 +62,7 @@ func (r *AccountRepository) ListAppEntitlementsByUser(ctx context.Context, userI
 		if err := rows.Scan(
 			&ent.AppCode, &ent.AccountID, &ent.SeatID,
 			&ent.PlanCode, &ent.Tier,
-			&ent.TrialEndsAt, &ent.LagoSubscriptionID,
+			&ent.TrialEndsAt, &ent.LagoSubscriptionID, &ent.LagoStatus,
 			&ent.Bundles,
 		); err != nil {
 			return nil, fmt.Errorf("scan app entitlement: %w", err)

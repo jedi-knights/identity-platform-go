@@ -18,6 +18,7 @@ func TestComputeEntitlementStatus(t *testing.T) {
 		name               string
 		trialEndsAt        *time.Time
 		lagoSubscriptionID string
+		lagoStatus         string
 		want               domain.EntitlementStatus
 	}{
 		{
@@ -52,12 +53,40 @@ func TestComputeEntitlementStatus(t *testing.T) {
 			trialEndsAt: &now, // Before is strict; equal counts as not-before.
 			want:        domain.EntitlementStatusTrialExpired,
 		},
+		{
+			name:               "lago dunning past_due overrides active",
+			trialEndsAt:        nil,
+			lagoSubscriptionID: "sub_abc",
+			lagoStatus:         "past_due",
+			want:               domain.EntitlementStatusPastDue,
+		},
+		{
+			name:               "lago dunning past_due overrides trialing",
+			trialEndsAt:        &future,
+			lagoSubscriptionID: "sub_abc",
+			lagoStatus:         "past_due",
+			want:               domain.EntitlementStatusPastDue,
+		},
+		{
+			name:               "lago canceled overrides active",
+			trialEndsAt:        nil,
+			lagoSubscriptionID: "sub_abc",
+			lagoStatus:         "canceled",
+			want:               domain.EntitlementStatusTrialExpired,
+		},
+		{
+			name:               "lago canceled wins even mid-trial",
+			trialEndsAt:        &future,
+			lagoSubscriptionID: "sub_abc",
+			lagoStatus:         "canceled",
+			want:               domain.EntitlementStatusTrialExpired,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Act
-			got := domain.ComputeEntitlementStatus(tt.trialEndsAt, tt.lagoSubscriptionID, now)
+			got := domain.ComputeEntitlementStatus(tt.trialEndsAt, tt.lagoSubscriptionID, tt.lagoStatus, now)
 
 			// Assert
 			if got != tt.want {

@@ -122,11 +122,13 @@ func accountServiceProvider(ctx context.Context, c *platform.Container) (*applic
 	// returns 503 when the client is unwired. Resolve returns (nil, err)
 	// when the provider was never registered or Lago config is empty.
 	lagoClient, _ := platform.Resolve[ports.LagoClient](ctx, c)
+	cfg := platform.MustResolve[*config.Config](ctx, c)
 	return application.NewAccountService(repo).
 		WithAudit(emitter, "entitlements-service").
 		WithPlans(plans).
 		WithEntitlements(entitlements).
-		WithLago(lagoClient), nil
+		WithLago(lagoClient).
+		WithLagoWebhookSecret(cfg.Lago.WebhookSecret), nil
 }
 
 // lagoClientProvider wires the Lago outbound HTTP client. Nil when
