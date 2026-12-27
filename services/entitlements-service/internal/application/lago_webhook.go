@@ -108,12 +108,14 @@ func (s *AccountService) ApplyLagoSubscriptionEvent(ctx context.Context, evt Lag
 }
 
 // validateLagoEvent asserts the event shape independently of the
-// adapter that produced it. Fail-closed on every field so a future
-// caller cannot silently skip the DB CHECK.
+// adapter that produced it. EventID is optional — Lago's webhook
+// envelope does not put a dedicated event id at the top level (the
+// per-object lago_id carries identity instead), and the caller
+// cannot synthesise one that would be meaningful downstream. The
+// two load-bearing fields (ExternalSubscriptionID, NewLagoStatus)
+// stay required so a buggy caller cannot smuggle an empty value
+// past the DB CHECK.
 func validateLagoEvent(evt LagoSubscriptionEvent) error {
-	if evt.EventID == "" {
-		return apperrors.New(apperrors.ErrCodeBadRequest, "event id is required")
-	}
 	if evt.ExternalSubscriptionID == "" {
 		return apperrors.New(apperrors.ErrCodeBadRequest, "external subscription id is required")
 	}

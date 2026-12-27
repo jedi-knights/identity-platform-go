@@ -73,6 +73,26 @@ func TestApplyLagoSubscriptionEvent_UnknownSubscriptionReturnsFoundFalse(t *test
 	}
 }
 
+// Lago's webhook envelope does not put a dedicated event id at the
+// top level — the per-object lago_id carries identity instead. The
+// application layer must accept an empty EventID so a real webhook
+// is not rejected as bad-request; the HTTP handler then lands on
+// 200, not 400, and Lago drops its retry loop.
+func TestApplyLagoSubscriptionEvent_EmptyEventIDIsAccepted(t *testing.T) {
+	svc, _, _, _, _ := seedActivePlanWithLagoSub(t, "aurora-pro", "ap_sub_1")
+
+	out, err := svc.ApplyLagoSubscriptionEvent(context.Background(), application.LagoSubscriptionEvent{
+		ExternalSubscriptionID: "ap_sub_1",
+		NewLagoStatus:          "past_due",
+	})
+	if err != nil {
+		t.Fatalf("ApplyLagoSubscriptionEvent with empty EventID: %v", err)
+	}
+	if !out.Found {
+		t.Errorf("Found = false, want true for a matching subscription")
+	}
+}
+
 func TestApplyLagoSubscriptionEvent_RejectsEmptyFields(t *testing.T) {
 	svc, _, _, _, _ := seedActivePlanWithLagoSub(t, "aurora-pro", "ap_sub_1")
 
@@ -80,7 +100,6 @@ func TestApplyLagoSubscriptionEvent_RejectsEmptyFields(t *testing.T) {
 		name  string
 		event application.LagoSubscriptionEvent
 	}{
-		{"missing event id", application.LagoSubscriptionEvent{ExternalSubscriptionID: "ap_sub_1", NewLagoStatus: "active"}},
 		{"missing external subscription id", application.LagoSubscriptionEvent{EventID: "evt", NewLagoStatus: "active"}},
 		{"missing status", application.LagoSubscriptionEvent{EventID: "evt", ExternalSubscriptionID: "ap_sub_1"}},
 		{"unknown status", application.LagoSubscriptionEvent{EventID: "evt", ExternalSubscriptionID: "ap_sub_1", NewLagoStatus: "frobnicated"}},
