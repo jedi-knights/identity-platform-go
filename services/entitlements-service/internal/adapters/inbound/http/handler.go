@@ -123,6 +123,8 @@ func writeAppError(w http.ResponseWriter, logger logging.Logger, err error) {
 		writeError(w, logger, http.StatusNotFound, "not_found", appErr.Message())
 	case apperrors.ErrCodeConflict:
 		writeError(w, logger, http.StatusConflict, "conflict", appErr.Message())
+	case apperrors.ErrCodeUnavailable:
+		writeError(w, logger, http.StatusServiceUnavailable, "unavailable", appErr.Message())
 	default:
 		logger.Error("unmapped app error code", "code", appErr.Code(), "err", appErr.Error())
 		writeError(w, logger, http.StatusInternalServerError, "server_error", "internal error")

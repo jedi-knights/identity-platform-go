@@ -32,6 +32,7 @@ type AccountService struct {
 	seats        ports.SeatRepository
 	plans        ports.PlanRepository
 	entitlements ports.EntitlementRepository
+	lago         ports.LagoClient
 	emitter      audit.Emitter
 	service      string
 	// transferMaxAuthAge is the fresh-authentication ceiling the
@@ -524,6 +525,93 @@ func (s *AccountService) WithEntitlements(entitlements ports.EntitlementReposito
 	}
 	s.entitlements = entitlements
 	return s
+}
+
+// WithLago wires the outbound Lago client EnsureBillingPortal depends
+// on. Nil is accepted deliberately: deployments without LAGO_API_URL
+// run with a nil client and the billing-portal use case returns
+// ErrCodeFailedPrecondition so the HTTP handler can degrade to a 503
+// instead of panicking. This matches UserPlansFetcher's unwired-is-ok
+// convention elsewhere.
+func (s *AccountService) WithLago(client ports.LagoClient) *AccountService {
+	s.lago = client
+	return s
+}
+
+// EnsureBillingPortalResult carries the hosted-portal URL back to the
+// HTTP handler. The AccountID and LagoCustomerID fields exist for
+// audit-trail observability — the HTTP response only emits PortalURL,
+// but the use case returns the whole story so tests can pin exactly
+// what the Lago-sync step attached.
+type EnsureBillingPortalResult struct {
+	AccountID       string
+	LagoCustomerID  string
+	PortalURL       string
+	CustomerCreated bool // true the first time Lago minted a customer_id for this account
+}
+
+// EnsureBillingPortal performs the lazy Lago sync + returns the
+// hosted-portal URL. Called from GET /users/{user_id}/billing-portal
+// — the user clicks "Add payment method" on Aurora's /trial-expired,
+// the request lands here, and this method guarantees a Lago customer
+// + subscription exist before redirecting.
+//
+// Idempotent: a repeat call on an already-synced account hits
+// UpsertCustomer (Lago-side idempotent on external_id), reuses the
+// stored LagoCustomerID, and asks Lago for a fresh signed URL.
+// Non-fatal fallbacks live at the container boundary — a nil
+// LagoClient surfaces here as ErrCodeUnavailable so the handler can
+// emit 503 without the service panicking.
+func (s *AccountService) EnsureBillingPortal(ctx context.Context, userID string) (*EnsureBillingPortalResult, error) {
+	if userID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "user_id is required")
+	}
+	if s.lago == nil {
+		return nil, apperrors.New(apperrors.ErrCodeUnavailable, "billing portal is not configured")
+	}
+	acc, err := s.repo.FindByUserID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("resolving personal account for %q: %w", userID, err)
+	}
+	lagoID, created, err := s.ensureLagoCustomer(ctx, acc)
+	if err != nil {
+		return nil, err
+	}
+	portalURL, err := s.lago.GeneratePortalURL(ctx, acc.ID)
+	if err != nil {
+		return nil, fmt.Errorf("generating portal url: %w", err)
+	}
+	return &EnsureBillingPortalResult{
+		AccountID:       acc.ID,
+		LagoCustomerID:  lagoID,
+		PortalURL:       portalURL,
+		CustomerCreated: created,
+	}, nil
+}
+
+// ensureLagoCustomer upserts the Lago customer for acc and persists
+// the returned Lago id if it was not already attached. Split from
+// EnsureBillingPortal so the orchestrator stays within the gocyclo
+// budget and the attach/skip branches read cleanly.
+//
+// Snapshots acc.LagoCustomerID BEFORE calling AttachLagoCustomer
+// because the memory repository shares the backing pointer — by the
+// time Attach returns, acc.LagoCustomerID already carries the new
+// value, so evaluating "was it empty before?" post-attach would read
+// as false on a genuine first-time create.
+func (s *AccountService) ensureLagoCustomer(ctx context.Context, acc *domain.Account) (string, bool, error) {
+	wasEmpty := acc.LagoCustomerID == ""
+	lagoID, err := s.lago.UpsertCustomer(ctx, acc.ID, acc.DisplayName, acc.BillingEmail)
+	if err != nil {
+		return "", false, fmt.Errorf("upserting lago customer: %w", err)
+	}
+	if acc.LagoCustomerID == lagoID {
+		return lagoID, false, nil
+	}
+	if err := s.repo.AttachLagoCustomer(ctx, acc.ID, lagoID); err != nil {
+		return "", false, fmt.Errorf("attaching lago customer: %w", err)
+	}
+	return lagoID, wasEmpty, nil
 }
 
 // ListEntitlementsForUser returns the per-app entitlement projection

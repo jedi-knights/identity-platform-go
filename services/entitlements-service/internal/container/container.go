@@ -7,6 +7,7 @@ package container
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/jedi-knights/go-logging/pkg/logging"
@@ -15,6 +16,7 @@ import (
 
 	inboundhttp "github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/adapters/inbound/http"
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/adapters/outbound/email"
+	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/adapters/outbound/lago"
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/adapters/outbound/memory"
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/adapters/outbound/postgres"
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/application"
@@ -41,6 +43,7 @@ func New(ctx context.Context, cfg *config.Config, log logging.Logger) (*platform
 	})
 	platform.Register(c, auditEmitterProvider)
 	platform.Register(c, accountRepoProvider)
+	platform.Register(c, lagoClientProvider)
 	platform.Register(c, accountServiceProvider)
 	platform.Register(c, emailSenderProvider)
 	platform.Register(c, inviteServiceProvider)
@@ -115,10 +118,30 @@ func accountServiceProvider(ctx context.Context, c *platform.Container) (*applic
 	if !ok {
 		return nil, fmt.Errorf("account repository does not satisfy EntitlementRepository")
 	}
+	// Lago is optional — WithLago accepts nil and EnsureBillingPortal
+	// returns 503 when the client is unwired. Resolve returns (nil, err)
+	// when the provider was never registered or Lago config is empty.
+	lagoClient, _ := platform.Resolve[ports.LagoClient](ctx, c)
 	return application.NewAccountService(repo).
 		WithAudit(emitter, "entitlements-service").
 		WithPlans(plans).
-		WithEntitlements(entitlements), nil
+		WithEntitlements(entitlements).
+		WithLago(lagoClient), nil
+}
+
+// lagoClientProvider wires the Lago outbound HTTP client. Nil when
+// ENTITLEMENTS_LAGO_URL (or the API key) is empty — the billing-
+// portal endpoint then degrades to 503 via EnsureBillingPortal's
+// nil-client branch. 10s timeout is generous for Lago's API; the
+// hosted-portal URL call that surfaces to the end-user is the one we
+// care about, and Lago's own SLO on it is well under this.
+func lagoClientProvider(ctx context.Context, c *platform.Container) (ports.LagoClient, error) {
+	cfg := platform.MustResolve[*config.Config](ctx, c)
+	if cfg.Lago.URL == "" || cfg.Lago.APIKey == "" {
+		return nil, nil
+	}
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	return lago.NewClient(cfg.Lago.URL, cfg.Lago.APIKey, httpClient), nil
 }
 
 // emailSenderProvider selects the outbound email adapter per the

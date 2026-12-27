@@ -282,6 +282,96 @@ func (r *AccountRepository) FindByStripeCustomerID(ctx context.Context, stripeCu
 	return acc, nil
 }
 
+// probeLagoCustomerIDSQL is the shared SELECT both the initial probe
+// and the post-race re-probe use. Declared at package scope so both
+// helpers key off the same string literal.
+const probeLagoCustomerIDSQL = `SELECT COALESCE(lago_customer_id, '') FROM accounts WHERE id = $1`
+
+// AttachLagoCustomer stores lagoCustomerID on accountID via a
+// conditional UPDATE: it moves NULL to lagoCustomerID in one shot and
+// reports whether a row changed. A repeat call with the same value is
+// a no-op. A different value returns ErrCodeConflict so the sync
+// layer never silently clobbers a prior attach.
+func (r *AccountRepository) AttachLagoCustomer(ctx context.Context, accountID, lagoCustomerID string) error {
+	if err := validateAttachLagoInput(accountID, lagoCustomerID); err != nil {
+		return err
+	}
+	existing, err := r.probeLagoCustomerID(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if decided, err := decideAttachLago(existing, lagoCustomerID); decided {
+		return err
+	}
+	const upd = `UPDATE accounts SET lago_customer_id = $2, updated_at = now() WHERE id = $1 AND lago_customer_id IS NULL`
+	tag, err := r.pool.Exec(ctx, upd, accountID, lagoCustomerID)
+	if err != nil {
+		return fmt.Errorf("attach lago_customer_id: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return r.resolveAttachLagoRace(ctx, accountID, lagoCustomerID)
+	}
+	return nil
+}
+
+// validateAttachLagoInput enforces the wire-boundary shape rules so
+// AttachLagoCustomer stays within the project's gocyclo budget.
+func validateAttachLagoInput(accountID, lagoCustomerID string) error {
+	if accountID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "account_id is required")
+	}
+	if lagoCustomerID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "lago_customer_id is required")
+	}
+	return nil
+}
+
+// probeLagoCustomerID returns the account's current lago_customer_id
+// ("" when NULL) or an error. ErrCodeNotFound surfaces when the
+// account row itself is missing.
+func (r *AccountRepository) probeLagoCustomerID(ctx context.Context, accountID string) (string, error) {
+	var existing string
+	err := r.pool.QueryRow(ctx, probeLagoCustomerIDSQL, accountID).Scan(&existing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", apperrors.New(apperrors.ErrCodeNotFound, "account not found: "+accountID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("probe account for attach: %w", err)
+	}
+	return existing, nil
+}
+
+// decideAttachLago collapses the three idempotency branches into one
+// boolean + error pair: decided=true means the caller has a final
+// answer (nil for no-op match, ErrCodeConflict for different id);
+// decided=false means the UPDATE should run.
+func decideAttachLago(existing, lagoCustomerID string) (bool, error) {
+	if existing == lagoCustomerID {
+		return true, nil
+	}
+	if existing != "" {
+		return true, apperrors.New(apperrors.ErrCodeConflict,
+			"account already attached to a different lago_customer_id")
+	}
+	return false, nil
+}
+
+// resolveAttachLagoRace re-probes after an UPDATE that touched zero
+// rows and decides between success (a concurrent writer set the same
+// id we wanted) and ErrCodeConflict (concurrent writer set a
+// different id).
+func (r *AccountRepository) resolveAttachLagoRace(ctx context.Context, accountID, lagoCustomerID string) error {
+	var now string
+	if err := r.pool.QueryRow(ctx, probeLagoCustomerIDSQL, accountID).Scan(&now); err != nil {
+		return fmt.Errorf("re-probe after race: %w", err)
+	}
+	if now == lagoCustomerID {
+		return nil
+	}
+	return apperrors.New(apperrors.ErrCodeConflict,
+		"account attached to a different lago_customer_id by a concurrent writer")
+}
+
 // validateShellInput enforces wire-boundary shape rules so
 // UpsertShellAccountByStripeCustomer stays under the gocyclo budget.
 func validateShellInput(stripeCustomerID, displayName, billingEmail string) error {
