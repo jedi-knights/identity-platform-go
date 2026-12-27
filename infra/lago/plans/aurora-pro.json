@@ -11,7 +11,7 @@
     "bill_charges_monthly": false,
     "tax_codes": [],
     "metadata": {
-      "seat_allowance": 1,
+      "seat_allowance": "1",
       "entitlements_tier": "addon"
     },
     "charges": []
