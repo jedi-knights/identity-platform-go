@@ -60,7 +60,13 @@ type AppEntitlement struct {
 	Status             EntitlementStatus
 	TrialEndsAt        *time.Time
 	LagoSubscriptionID string
-	Bundles            []string
+	// LagoStatus is the lifecycle value the Lago webhook receiver
+	// writes to account_plans.lago_status (empty = no webhook has
+	// updated the row yet). ComputeEntitlementStatus consults it so
+	// past_due / canceled propagate into Status without a second
+	// lookup.
+	LagoStatus string
+	Bundles    []string
 }
 
 // ComputeEntitlementStatus derives the per-row Status from its trial
@@ -68,18 +74,28 @@ type AppEntitlement struct {
 // repository, HTTP handler, test — shares one definition of the
 // trialing → trial_expired → active transition.
 //
-// Rules (in order):
+// Rules, in priority order (higher rows win):
 //
-//  1. row has TrialEndsAt AND now is strictly before it → Trialing
-//  2. row has TrialEndsAt AND now is at/past it AND no
+//  1. lagoStatus == "canceled" → TrialExpired (gate access; copy on
+//     /trial-expired already reads "your Aurora trial is up" which
+//     fits a terminated paid subscription too)
+//  2. lagoStatus == "past_due" → PastDue (dunning in progress)
+//  3. row has TrialEndsAt AND now is strictly before it → Trialing
+//  4. row has TrialEndsAt AND now is at/past it AND no
 //     LagoSubscriptionID → TrialExpired
-//  3. otherwise → Active (trial-less plan, or converted paid)
+//  5. otherwise → Active (trial-less plan, or converted paid)
 //
-// PastDue is NOT derived here — it is written by the Lago webhook
-// receiver when dunning fires; this function treats a converted row
-// as Active regardless of dunning. The webhook side owns that
-// state transition.
-func ComputeEntitlementStatus(trialEndsAt *time.Time, lagoSubscriptionID string, now time.Time) EntitlementStatus {
+// lagoStatus is the state the Lago webhook receiver writes to
+// account_plans.lago_status; empty string means no webhook has
+// updated the row yet. The Lago webhook owns rules 1 and 2 — this
+// function only reads what it wrote.
+func ComputeEntitlementStatus(trialEndsAt *time.Time, lagoSubscriptionID, lagoStatus string, now time.Time) EntitlementStatus {
+	if lagoStatus == "canceled" {
+		return EntitlementStatusTrialExpired
+	}
+	if lagoStatus == "past_due" {
+		return EntitlementStatusPastDue
+	}
 	if trialEndsAt != nil && now.Before(*trialEndsAt) {
 		return EntitlementStatusTrialing
 	}

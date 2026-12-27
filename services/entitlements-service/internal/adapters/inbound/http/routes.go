@@ -29,6 +29,10 @@ func NewRouter(h *Handler, logger logging.Logger) http.Handler {
 	// the no-HTTP-auth pattern the rest of this service uses.
 	mux.HandleFunc("POST /admin/accounts", h.AdminCreateAccount)
 	mux.HandleFunc("GET /accounts/by-stripe-customer/{stripe_customer_id}", h.GetAccountByStripeCustomer)
+	// Lago → entitlements-service webhook. HMAC-signed by Lago; the
+	// handler verifies X-Lago-Signature before any DB write and
+	// fails closed (503) when LAGO_WEBHOOK_SECRET is unwired.
+	mux.HandleFunc("POST /webhooks/lago", h.LagoWebhook)
 	mux.Handle("GET /health", httpserver.HealthHandler())
 	return httpmw.Stack(logger)(mux)
 }

@@ -143,6 +143,41 @@ func (r *AccountRepository) ListAutoProvisionPlans(_ context.Context) ([]domain.
 	return out, nil
 }
 
+// UpdateLagoStatusBySubscriptionID walks the stored account_plans for
+// an active row (valid_until nil) whose lago_subscription_id matches
+// and overwrites its lago_status. Returns the matched row's account_id
+// for audit, or empty string when no match — the webhook handler
+// converts empty into a 200 OK rather than a Lago-retry loop.
+func (r *AccountRepository) UpdateLagoStatusBySubscriptionID(_ context.Context, lagoSubscriptionID, lagoStatus string) (string, error) {
+	if lagoSubscriptionID == "" {
+		return "", apperrors.New(apperrors.ErrCodeBadRequest, "lago_subscription_id is required")
+	}
+	if lagoStatus == "" {
+		return "", apperrors.New(apperrors.ErrCodeBadRequest, "lago_status is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.accountPlans {
+		if row.LagoSubscriptionID == lagoSubscriptionID && row.ValidUntil == nil {
+			row.LagoStatus = lagoStatus
+			return row.AccountID, nil
+		}
+	}
+	return "", nil
+}
+
+// DebugAccountPlanLagoStatus returns the stored lago_status for an
+// account's active plan. Test-only — the port surface is kept
+// minimal. Returns empty string when no active plan exists.
+func (r *AccountRepository) DebugAccountPlanLagoStatus(accountID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if row, ok := r.accountPlans[accountID]; ok {
+		return row.LagoStatus
+	}
+	return ""
+}
+
 // validateActivateInput enforces wire-boundary shape rules so
 // ActivateAccountPlan never inserts a row with an empty FK.
 func validateActivateInput(in ports.ActivateAccountPlanInput) error {

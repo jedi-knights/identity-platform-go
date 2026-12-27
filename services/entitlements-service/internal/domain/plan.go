@@ -54,8 +54,13 @@ type AccountPlan struct {
 	// this value for live rows, preserving the deal the user signed up
 	// under.
 	TrialEndsAt *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// LagoStatus is the lifecycle value Lago reports via webhook —
+	// one of "active" / "trialing" / "past_due" / "canceled", or
+	// empty when no webhook has written the row yet. Column-level
+	// CHECK on account_plans.lago_status enforces the set.
+	LagoStatus string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // InTrial reports whether the account-plan row is currently within

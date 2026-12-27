@@ -55,6 +55,23 @@ type PlanRepository interface {
 	// and the handler fans out to ActivatePlan for each returned plan.
 	// Empty slice (nil error) when no plans are flagged.
 	ListAutoProvisionPlans(ctx context.Context) ([]domain.Plan, error)
+
+	// UpdateLagoStatusBySubscriptionID writes the Lago-reported
+	// lifecycle value onto the active account_plan keyed by
+	// lago_subscription_id (the Lago external_id, which is the
+	// entitlements-service account_plans.id the subscription was
+	// created with). Returns the matched row's account_id for audit
+	// payloads, or empty string when no active row matches — the
+	// Lago-webhook handler maps empty to a 200 OK rather than looping.
+	//
+	// lagoStatus must be one of ('active','trialing','past_due',
+	// 'canceled'); the CHECK constraint on account_plans.lago_status
+	// enforces this at the DB.
+	//
+	// Idempotent: applying the same status to the same row is a no-op
+	// (same bytes rewritten). Callers (ApplyLagoSubscriptionEvent) do
+	// not have to deduplicate replays.
+	UpdateLagoStatusBySubscriptionID(ctx context.Context, lagoSubscriptionID, lagoStatus string) (accountID string, err error)
 }
 
 // AccountRepository persists Account rows and their owner Seat. The
