@@ -1,0 +1,60 @@
+# Fly.io config for entitlements-service. Deploy: fly deploy -c fly.entitlements-service.toml
+# Private app on Fly 6PN; PostgreSQL-backed (ENTITLEMENTS_DATABASE_URL set via `fly mpg attach`).
+#
+# Callers:
+#   - jk-auth-server reads GET /users/{id}/entitlements at token
+#     issuance to stamp the entitlements claim per ADR-0028.
+#   - jk-aurora (middleware fallback) reads the same endpoint when
+#     the ID-token claim is absent.
+#   - jk-lago-api POSTs /webhooks/lago over 6PN for subscription
+#     lifecycle events. The handler enforces HMAC-SHA256 against
+#     ENTITLEMENTS_LAGO_WEBHOOK_SECRET; an unwired secret fails
+#     closed with 503, so the service refuses unsigned traffic
+#     even in misconfigured states.
+
+app            = "jk-entitlements-service"
+primary_region = "iad"
+kill_signal    = "SIGTERM"
+kill_timeout   = "30s"
+
+[build]
+  dockerfile = "Dockerfile"
+  [build.args]
+    SERVICE_NAME = "entitlements-service"
+
+[env]
+  # Bind IPv6 so the app is reachable on Fly's .internal (6PN) network.
+  ENTITLEMENTS_SERVER_HOST     = "[::]"
+  ENTITLEMENTS_SERVER_PORT     = "8086"
+  ENTITLEMENTS_LOG_FORMAT      = "json"
+  ENTITLEMENTS_LOG_LEVEL       = "info"
+  ENTITLEMENTS_LOG_ENVIRONMENT = "production"
+  # Invite emails are routed through login-ui per the portal-on-apex
+  # architecture; same template shape as identity-service's
+  # IDENTITY_EMAIL_PASSWORD_RESET_URL_TEMPLATE.
+  ENTITLEMENTS_INVITES_SIGNUP_URL_PATTERN = "https://jedi-knights.tech/portal/accept-invite?token={{token}}"
+
+[checks]
+  [checks.health]
+    type         = "http"
+    port         = 8086
+    path         = "/health"
+    interval     = "15s"
+    timeout      = "5s"
+    grace_period = "10s"
+
+# One always-running machine so auth-server's claim-stamping path does
+# not race a cold start on every sign-in. Matches jk-auth-server's own
+# min-running rationale — the cost (~$2/mo for shared-cpu-1x) is less
+# than the sign-in-time 502s the alternative produces when a
+# suspended machine refuses the direct 6PN TCP connect.
+[[vm]]
+  size   = "shared-cpu-1x"
+  memory = "256mb"
+
+# Prometheus scrape target per the fleet-wide observability strategy.
+# Mirrors identity-service's shape — /metrics on :9464 exposed by
+# go-platform/httpserver outside the main HTTP mux.
+[metrics]
+  port = 9464
+  path = "/metrics"

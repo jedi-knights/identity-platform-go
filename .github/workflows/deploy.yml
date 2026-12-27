@@ -34,6 +34,7 @@ jobs:
           - client-registry-service
           - token-introspection-service
           - authorization-policy-service
+          - entitlements-service
           - login-ui
     steps:
       - uses: actions/checkout@v4
