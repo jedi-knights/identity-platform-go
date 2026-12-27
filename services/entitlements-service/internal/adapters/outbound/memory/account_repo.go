@@ -189,6 +189,34 @@ func (r *AccountRepository) FindByStripeCustomerID(_ context.Context, stripeCust
 	return r.accounts[accountID], nil
 }
 
+// AttachLagoCustomer stores lagoCustomerID on accountID. Idempotent
+// on the same value; a repeat call with a different Lago id surfaces
+// as ErrCodeConflict so the sync layer cannot silently clobber a
+// prior attach.
+func (r *AccountRepository) AttachLagoCustomer(_ context.Context, accountID, lagoCustomerID string) error {
+	if accountID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "account_id is required")
+	}
+	if lagoCustomerID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "lago_customer_id is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	acc, ok := r.accounts[accountID]
+	if !ok {
+		return apperrors.New(apperrors.ErrCodeNotFound, "account not found: "+accountID)
+	}
+	if acc.LagoCustomerID == lagoCustomerID {
+		return nil
+	}
+	if acc.LagoCustomerID != "" {
+		return apperrors.New(apperrors.ErrCodeConflict,
+			"account already attached to a different lago_customer_id")
+	}
+	acc.LagoCustomerID = lagoCustomerID
+	return nil
+}
+
 // ListByAccount returns the seats attached to accountID. Empty slice
 // (not an error) when accountID is unknown — callers can distinguish
 // "no seats" from "no account" via a separate account lookup.

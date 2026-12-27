@@ -95,6 +95,14 @@ type AccountRepository interface {
 	// cutline.customers.stripe_customer_id into an accounts.id UUID,
 	// and by login-ui to look up the tenant_id for a resumed signup.
 	FindByStripeCustomerID(ctx context.Context, stripeCustomerID string) (*domain.Account, error)
+
+	// AttachLagoCustomer stores the Lago customer identifier returned
+	// by an UpsertCustomer call against the Lago API for accountID.
+	// Idempotent — a repeat call with the same value is a no-op; a
+	// repeat call with a DIFFERENT value returns ErrCodeConflict to
+	// prevent the sync layer from silently clobbering a previously
+	// attached customer. Empty lagoCustomerID is rejected.
+	AttachLagoCustomer(ctx context.Context, accountID, lagoCustomerID string) error
 }
 
 // SeatRepository is broken out from AccountRepository so future
@@ -152,6 +160,56 @@ type SeatRepository interface {
 	// (application-layer callers surface both to the client — the
 	// distinction is diagnostic, not policy-critical).
 	SwapOwner(ctx context.Context, accountID, oldOwnerUserID, newOwnerUserID string) error
+}
+
+// LagoClient is the outbound port for talking to self-hosted Lago.
+// Needed by the billing-portal use case to:
+//
+//  1. Upsert a customer row in Lago on first portal visit so there is
+//     something for a Stripe payment method to attach to.
+//  2. Upsert the aurora-pro (or other) subscription with its trial
+//     window pinned to the entitlements-service account_plan row —
+//     Lago's own trial_period is overridden by trial_ended_at so the
+//     two catalogs stay in lockstep instead of drifting.
+//  3. Generate a short-lived signed customer-portal URL the caller
+//     redirects the user to for payment-method capture.
+//
+// Nil implementation (unwired LAGO_API_URL) is the signal to the
+// application layer to return ErrCodeFailedPrecondition on billing-
+// portal calls — matches the UserPlansFetcher / UserEntitlementsFetcher
+// degradation convention used elsewhere in the service.
+type LagoClient interface {
+	// UpsertCustomer creates or updates the Lago customer keyed by
+	// externalCustomerID (the entitlements-service account.id).
+	// Returns the server-side Lago customer id Lago returns on
+	// create/update.
+	UpsertCustomer(ctx context.Context, externalCustomerID, name, email string) (lagoCustomerID string, err error)
+
+	// UpsertSubscription creates or updates the subscription keyed
+	// by externalSubscriptionID (the account_plans.id). planCode
+	// must match a plan already defined in Lago (one of the JSONs in
+	// infra/lago/plans). subscriptionAt + trialEndedAt pin the time-
+	// line to the entitlements-service row so Lago's trial clock
+	// matches account_plan.trial_ends_at exactly. trialEndedAt may
+	// be the zero Time, in which case Lago uses the plan's default
+	// trial_period.
+	UpsertSubscription(ctx context.Context, in UpsertSubscriptionInput) (lagoSubscriptionID string, err error)
+
+	// GeneratePortalURL returns Lago's signed hosted-portal URL for
+	// externalCustomerID. The URL carries a short-lived token; the
+	// caller forwards it to the user via a single redirect.
+	GeneratePortalURL(ctx context.Context, externalCustomerID string) (portalURL string, err error)
+}
+
+// UpsertSubscriptionInput pins the UpsertSubscription contract in one
+// struct so adding future knobs (billing_time, ending_at) is a
+// non-breaking field addition instead of a signature churn.
+type UpsertSubscriptionInput struct {
+	ExternalCustomerID     string
+	ExternalSubscriptionID string
+	PlanCode               string
+	SubscriptionAt         time.Time
+	TrialEndedAt           time.Time // zero = use the Lago plan's default
 }
 
 // EntitlementRepository reads the per-(user × app) entitlement

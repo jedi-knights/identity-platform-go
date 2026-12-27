@@ -20,6 +20,21 @@ type Config struct {
 	Tracing  TracingConfig  `mapstructure:"tracing"`
 	Metrics  MetricsConfig  `mapstructure:"metrics"`
 	Invites  InvitesConfig  `mapstructure:"invites"`
+	Lago     LagoConfig     `mapstructure:"lago"`
+}
+
+// LagoConfig points entitlements-service at the self-hosted Lago
+// instance (infra/lago). URL + APIKey both empty = Lago sync not
+// wired — EnsureBillingPortal returns 503 so the billing-portal
+// endpoint degrades cleanly rather than panicking.
+//
+// URL is the schemed root with no trailing slash — e.g.
+// http://jk-lago-api.internal:3000 on Fly 6PN, or
+// http://localhost:3000 via `fly proxy -a jk-lago-api 3000:3000`
+// for local development.
+type LagoConfig struct {
+	URL    string `mapstructure:"url"`     // ENTITLEMENTS_LAGO_URL
+	APIKey string `mapstructure:"api_key"` // ENTITLEMENTS_LAGO_API_KEY
 }
 
 // InvitesConfig configures the E7-S2 invite flow.
@@ -107,6 +122,8 @@ func Load() (*Config, error) {
 	v.SetDefault("invites.email_sender", "stdout")
 	v.SetDefault("invites.signup_url_pattern", "")
 	v.SetDefault("invites.ttl_hours", 168) // 7 days per E7-S2 AC
+	v.SetDefault("lago.url", "")
+	v.SetDefault("lago.api_key", "")
 
 	v.SetConfigName("config")
 	v.SetConfigType("yaml")
