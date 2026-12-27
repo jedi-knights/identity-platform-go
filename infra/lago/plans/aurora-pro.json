@@ -1,0 +1,19 @@
+{
+  "plan": {
+    "name": "Aurora Pro",
+    "code": "aurora-pro",
+    "description": "Thoughts, journals, and planning in one place. Monthly subscription with a 7-day free trial; no credit card to start. Single-seat personal plan; entitlements-service treats seat_allowance=1 as the enforcement key, so the plan has no multi-seat concept and Lago never emits per-seat charges.",
+    "interval": "monthly",
+    "pay_in_advance": true,
+    "amount_cents": 500,
+    "amount_currency": "USD",
+    "trial_period": 7,
+    "bill_charges_monthly": false,
+    "tax_codes": [],
+    "metadata": {
+      "seat_allowance": 1,
+      "entitlements_tier": "addon"
+    },
+    "charges": []
+  }
+}

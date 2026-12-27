@@ -1,10 +1,10 @@
-# Touchline plan catalog
+# Plan catalog
 
-Source-of-truth definitions for the initial Touchline paid plans in Lago.
-The three JSON files in this directory are the canonical plan bodies; apply
+Source-of-truth definitions for every plan Lago bills against.
+The JSON files in this directory are the canonical plan bodies; apply
 them to a running Lago via [`apply.sh`](./apply.sh).
 
-**Related issue:** [#152 E2-S2](https://github.com/jedi-knights/identity-platform-go/issues/152). Part of [Epic 2 (#139)](https://github.com/jedi-knights/identity-platform-go/issues/139).
+**Related issues:** [#152 E2-S2](https://github.com/jedi-knights/identity-platform-go/issues/152), Aurora billing follow-up (jedi-knights/aurora#30).
 
 ## The catalog
 
@@ -13,6 +13,7 @@ them to a running Lago via [`apply.sh`](./apply.sh).
 | [`touchline-free.json`](./touchline-free.json)   | `touchline-free`  | $0 / mo    | —       | 3 / month   | 1              | `free`            |
 | [`touchline-coach.json`](./touchline-coach.json) | `touchline-coach` | $12 / mo   | 7 days  | unlimited   | 1              | `coach`           |
 | [`touchline-club.json`](./touchline-club.json)   | `touchline-club`  | $49 / mo   | 7 days  | unlimited   | 10             | `club`            |
+| [`aurora-pro.json`](./aurora-pro.json)           | `aurora-pro`      | $5 / mo    | 7 days  | —           | 1              | `addon`           |
 
 Plan codes are **stable identifiers**. The forthcoming `entitlements-service`
 will branch on `plan.metadata.entitlements_tier` (or fall back to `plan.code`)
@@ -61,9 +62,10 @@ mutating.
 ## Verifying in the admin UI
 
 Open the Lago UI (`fly proxy 8080:80 -a jk-lago-front`) and navigate to
-*Plans*. You should see the three plans listed with the prices and trial
-periods above. Clicking each plan reveals the `metadata` block with the
-entitlements keys.
+*Plans*. You should see every plan from the catalog table above with
+matching prices and trial periods. Clicking each plan reveals the
+`metadata` block with the entitlements keys (`entitlements_tier`,
+`seat_allowance`, and `match_quota` where applicable).
 
 ## Modifying a plan
 
