@@ -26,47 +26,90 @@ const lagoSignatureHeader = "X-Lago-Signature"
 // generous ceiling that still fits in one buffer.
 const maxLagoWebhookBodyBytes = 64 * 1024
 
-// lagoWebhookPayload decodes the two Lago webhook shapes we care
-// about. subscription.started / subscription.terminated carry the
-// subscription under .subscription.external_id; invoice.payment_*
-// carry .invoice.external_subscription_id. One unmarshal, two
-// optional sub-objects — unknown event types leave both nil and the
-// handler responds 200 with no side effect.
-type lagoWebhookPayload struct {
-	WebhookType  string `json:"webhook_type"`
-	EventID      string `json:"event_id"`
-	Subscription struct {
-		ExternalID string `json:"external_id"`
-	} `json:"subscription"`
-	Invoice struct {
-		ExternalSubscriptionID string `json:"external_subscription_id"`
-	} `json:"invoice"`
+// lagoWebhookEnvelope is the outer shape we can count on across
+// every Lago webhook type. The sub-object fields live in
+// [lagoSubscriptionBody] / [lagoInvoiceBody] which are only parsed
+// when webhook_type routes to a handler that needs them. We keep
+// Subscription / Invoice as json.RawMessage here so the outer parse
+// never fails on an unrelated event whose "subscription" or
+// "invoice" field is an array, a plain string, or absent — Lago
+// fires a mix of events we ignore, and we want "ignored" to be
+// 200 OK, not 400.
+type lagoWebhookEnvelope struct {
+	WebhookType  string          `json:"webhook_type"`
+	EventID      string          `json:"event_id"`
+	Subscription json.RawMessage `json:"subscription"`
+	Invoice      json.RawMessage `json:"invoice"`
+}
+
+// lagoSubscriptionBody decodes the shape we need from
+// subscription.* events. external_id is the value we stamped at
+// create time (account_plans.id) and the key the UPDATE uses.
+type lagoSubscriptionBody struct {
+	ExternalID string `json:"external_id"`
+}
+
+// lagoInvoiceBody decodes the shape we need from invoice.* events.
+// external_subscription_id is the Lago-held mirror of
+// subscription.external_id — same value, different envelope.
+type lagoInvoiceBody struct {
+	ExternalSubscriptionID string `json:"external_subscription_id"`
 }
 
 // lagoEventMapping records, per webhook type, how to pull the
-// external subscription id out of the payload and what status to
-// write on the account_plan. Kept as data rather than a switch so
-// adding (or removing) a type is a map edit.
+// external subscription id out of the envelope and what status to
+// write on the account_plan. subscriptionAt returns "" when the
+// sub-object fails to parse into the expected shape; callers treat
+// that case the same as an unknown-type event (200 ignored) so an
+// unexpected payload shape from Lago never loops its retry.
 var lagoEventMapping = map[string]struct {
 	status         string
-	subscriptionAt func(p lagoWebhookPayload) string
+	subscriptionAt func(e lagoWebhookEnvelope) string
 }{
 	"subscription.started": {
 		status:         "active",
-		subscriptionAt: func(p lagoWebhookPayload) string { return p.Subscription.ExternalID },
+		subscriptionAt: extractSubscriptionExternalID,
 	},
 	"subscription.terminated": {
 		status:         "canceled",
-		subscriptionAt: func(p lagoWebhookPayload) string { return p.Subscription.ExternalID },
+		subscriptionAt: extractSubscriptionExternalID,
 	},
 	"invoice.payment_succeeded": {
 		status:         "active",
-		subscriptionAt: func(p lagoWebhookPayload) string { return p.Invoice.ExternalSubscriptionID },
+		subscriptionAt: extractInvoiceExternalSubscriptionID,
 	},
 	"invoice.payment_failed": {
 		status:         "past_due",
-		subscriptionAt: func(p lagoWebhookPayload) string { return p.Invoice.ExternalSubscriptionID },
+		subscriptionAt: extractInvoiceExternalSubscriptionID,
 	},
+}
+
+// extractSubscriptionExternalID decodes the .subscription sub-object
+// in the envelope and returns its external_id. Returns "" when the
+// sub-object is missing or shape-mismatched — see lagoEventMapping.
+func extractSubscriptionExternalID(e lagoWebhookEnvelope) string {
+	if len(e.Subscription) == 0 {
+		return ""
+	}
+	var sub lagoSubscriptionBody
+	if err := json.Unmarshal(e.Subscription, &sub); err != nil {
+		return ""
+	}
+	return sub.ExternalID
+}
+
+// extractInvoiceExternalSubscriptionID decodes the .invoice sub-
+// object and returns its external_subscription_id. Same "" semantics
+// as extractSubscriptionExternalID.
+func extractInvoiceExternalSubscriptionID(e lagoWebhookEnvelope) string {
+	if len(e.Invoice) == 0 {
+		return ""
+	}
+	var inv lagoInvoiceBody
+	if err := json.Unmarshal(e.Invoice, &inv); err != nil {
+		return ""
+	}
+	return inv.ExternalSubscriptionID
 }
 
 // LagoWebhook handles POST /webhooks/lago.
@@ -93,7 +136,7 @@ func (h *Handler) LagoWebhook(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var payload lagoWebhookPayload
+	var payload lagoWebhookEnvelope
 	if err := json.Unmarshal(body, &payload); err != nil {
 		writeError(w, h.logger, http.StatusBadRequest, "invalid_request", "malformed JSON body")
 		return
@@ -146,7 +189,7 @@ func (h *Handler) authenticateLagoWebhook(w http.ResponseWriter, r *http.Request
 // event shape. Returns ignore=true for unknown types or empty
 // subscription-id fields so the handler responds 200 without a DB
 // write.
-func mapLagoEvent(payload lagoWebhookPayload) (application.LagoSubscriptionEvent, bool) {
+func mapLagoEvent(payload lagoWebhookEnvelope) (application.LagoSubscriptionEvent, bool) {
 	mapping, ok := lagoEventMapping[payload.WebhookType]
 	if !ok {
 		return application.LagoSubscriptionEvent{}, true

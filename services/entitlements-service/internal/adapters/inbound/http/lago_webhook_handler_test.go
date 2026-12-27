@@ -290,6 +290,28 @@ func TestLagoWebhook_UnknownEventTypeIs200(t *testing.T) {
 	}
 }
 
+// A mapped event whose .subscription or .invoice sub-object does
+// not match the expected shape (e.g. Lago v1 variants that send an
+// array, or a null, or a string where we expect an object) must
+// NOT return 400 — Lago retries on 4xx/5xx. The permissive outer
+// parse + per-type sub-object parse pattern ensures these land as
+// 200 ignored so Lago drops the retry.
+func TestLagoWebhook_MappedEventWithWrongSubObjectShapeIs200(t *testing.T) {
+	priv := testKeyPair(t)
+	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
+
+	// subscription.terminated event, but .subscription is an array
+	// (unexpected). Outer parse succeeds via json.RawMessage; the
+	// per-type extractor fails, returns "", and the handler short-
+	// circuits to 200 ignored.
+	body := `{"webhook_type":"subscription.terminated","event_id":"e","subscription":[]}`
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
+
+	if w.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200 (wrong sub-shape must not loop Lago)", w.Code)
+	}
+}
+
 func TestLagoWebhook_MalformedBodyIs400(t *testing.T) {
 	priv := testKeyPair(t)
 	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
