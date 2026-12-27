@@ -35,12 +35,6 @@ type Config struct {
 type LagoConfig struct {
 	URL    string `mapstructure:"url"`     // ENTITLEMENTS_LAGO_URL
 	APIKey string `mapstructure:"api_key"` // ENTITLEMENTS_LAGO_API_KEY
-	// WebhookSecret is the HMAC-SHA256 key Lago signs webhook payloads
-	// with. Must match the "secret" field configured on the
-	// corresponding webhook endpoint in Lago's admin UI. Empty =
-	// webhook endpoint fails closed with 503 (the service refuses to
-	// accept unsigned traffic).
-	WebhookSecret string `mapstructure:"webhook_secret"` // ENTITLEMENTS_LAGO_WEBHOOK_SECRET
 }
 
 // InvitesConfig configures the E7-S2 invite flow.

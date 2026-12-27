@@ -6,7 +6,12 @@ package container
 
 import (
 	"context"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -123,12 +128,85 @@ func accountServiceProvider(ctx context.Context, c *platform.Container) (*applic
 	// when the provider was never registered or Lago config is empty.
 	lagoClient, _ := platform.Resolve[ports.LagoClient](ctx, c)
 	cfg := platform.MustResolve[*config.Config](ctx, c)
+	log := platform.MustResolve[logging.Logger](ctx, c)
+	// Fetch Lago's webhook public key at startup. A failure here is
+	// non-fatal: the account service starts with a nil key and the
+	// webhook endpoint fails closed with 503 until Lago is reachable
+	// again. This keeps the rest of the service (/health, /seats,
+	// /entitlements) available during a Lago outage.
+	pub, err := fetchLagoWebhookPublicKey(ctx, cfg.Lago.URL, cfg.Lago.APIKey)
+	if err != nil {
+		log.Warn("lago webhook public key unavailable at startup — webhook endpoint will 503", "err", err.Error())
+	}
 	return application.NewAccountService(repo).
 		WithAudit(emitter, "entitlements-service").
 		WithPlans(plans).
 		WithEntitlements(entitlements).
 		WithLago(lagoClient).
-		WithLagoWebhookSecret(cfg.Lago.WebhookSecret), nil
+		WithLagoWebhookPublicKey(pub), nil
+}
+
+// fetchLagoWebhookPublicKey pulls the PEM-encoded RSA public key
+// Lago uses to sign webhook JWTs from /api/v1/webhooks/public_key
+// and parses it into an *rsa.PublicKey. Returns (nil, nil) when
+// Lago is not configured so the composition root stays side-effect-
+// free for memory-backed dev. The Lago response body is base64-
+// encoded PEM; we decode then PEM-parse.
+func fetchLagoWebhookPublicKey(ctx context.Context, baseURL, apiKey string) (*rsa.PublicKey, error) {
+	if baseURL == "" || apiKey == "" {
+		return nil, nil
+	}
+	b64, err := getLagoPublicKeyBody(ctx, baseURL, apiKey)
+	if err != nil {
+		return nil, err
+	}
+	return parseLagoPublicKey(b64)
+}
+
+// getLagoPublicKeyBody issues the HTTP GET and returns the raw
+// response body (base64-wrapped PEM). Split from parse so the
+// transport concerns stay in one place.
+func getLagoPublicKeyBody(ctx context.Context, baseURL, apiKey string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/webhooks/public_key", nil)
+	if err != nil {
+		return nil, fmt.Errorf("build public-key request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch public key: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("lago public key endpoint returned %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 8*1024))
+}
+
+// parseLagoPublicKey turns the base64-wrapped PEM Lago returns into
+// the typed RSA key the handler wants. Separated from the fetch so
+// each stays inside the gocyclo budget and so unit tests can
+// exercise the parser without a mocked HTTP server.
+func parseLagoPublicKey(b64 []byte) (*rsa.PublicKey, error) {
+	pemBytes, err := base64.StdEncoding.DecodeString(string(b64))
+	if err != nil {
+		return nil, fmt.Errorf("decode base64 public key: %w", err)
+	}
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return nil, fmt.Errorf("decode PEM public key: no PEM block")
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse PKIX public key: %w", err)
+	}
+	rsaPub, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("lago public key is not RSA")
+	}
+	return rsaPub, nil
 }
 
 // lagoClientProvider wires the Lago outbound HTTP client. Nil when

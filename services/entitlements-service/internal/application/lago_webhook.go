@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"crypto/rsa"
 	"fmt"
 
 	"github.com/jedi-knights/go-platform/apperrors"
@@ -33,21 +34,23 @@ type LagoSubscriptionEvent struct {
 	NewLagoStatus          string
 }
 
-// WithLagoWebhookSecret records the HMAC-SHA256 key the HTTP adapter
-// uses to authenticate inbound Lago webhook calls. Stored on the
-// service so the handler can read it via LagoWebhookSecret without
-// another composition-root parameter. Empty string is valid and
-// means "unwired" — the handler fails-closed on 503 in that case.
-func (s *AccountService) WithLagoWebhookSecret(secret string) *AccountService {
-	s.lagoWebhookSecret = secret
+// WithLagoWebhookPublicKey records the RSA public key the HTTP
+// adapter uses to verify RS256 JWT signatures on inbound Lago
+// webhook calls. Lago signs each webhook with its organization-
+// scoped private key (available at /api/v1/webhooks/public_key on
+// the Lago API); the container fetches that key at startup and
+// installs it here. Nil is valid and means "unwired" — the handler
+// fails closed with 503 rather than accepting unsigned traffic.
+func (s *AccountService) WithLagoWebhookPublicKey(pub *rsa.PublicKey) *AccountService {
+	s.lagoWebhookPublicKey = pub
 	return s
 }
 
-// LagoWebhookSecret returns the configured webhook secret (empty when
-// unwired). Exposed on the service so the HTTP adapter can run the
-// signature check without a second dependency on config.
-func (s *AccountService) LagoWebhookSecret() string {
-	return s.lagoWebhookSecret
+// LagoWebhookPublicKey returns the configured verification key, or
+// nil when unwired. Exposed on the service so the HTTP adapter can
+// run the signature check without a second dependency on config.
+func (s *AccountService) LagoWebhookPublicKey() *rsa.PublicKey {
+	return s.lagoWebhookPublicKey
 }
 
 // ApplyLagoSubscriptionEventResult carries the outcome of a webhook
