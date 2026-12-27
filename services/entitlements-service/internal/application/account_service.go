@@ -5,6 +5,7 @@ package application
 
 import (
 	"context"
+	"crypto/rsa"
 	"fmt"
 	"time"
 
@@ -44,10 +45,12 @@ type AccountService struct {
 	// reads. Overridable in tests via WithClock so a fixed instant
 	// pins auth-age arithmetic without sleep-based races.
 	now func() time.Time
-	// lagoWebhookSecret is the HMAC-SHA256 key the HTTP adapter uses
-	// to authenticate inbound Lago webhook payloads. Empty = unwired
-	// (the handler then fails closed with 503).
-	lagoWebhookSecret string
+	// lagoWebhookPublicKey is the RSA public key the HTTP adapter uses
+	// to verify RS256 JWT signatures on inbound Lago webhook payloads.
+	// Lago signs webhooks with its organization-scoped private key
+	// (ADR-0028 / Lago's /api/v1/webhooks/public_key endpoint). Nil =
+	// unwired (the handler then fails closed with 503).
+	lagoWebhookPublicKey *rsa.PublicKey
 }
 
 // NewAccountService constructs an AccountService with a no-op audit

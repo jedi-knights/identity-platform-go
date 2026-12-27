@@ -1,21 +1,23 @@
 package http
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rsa"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 
+	"github.com/golang-jwt/jwt/v5"
+
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/application"
 )
 
 // lagoSignatureHeader is the request header Lago stamps with the
-// HMAC-SHA256 hex digest of the raw body, keyed by the webhook secret
-// configured in Lago's admin UI. Any payload missing or bearing a
-// wrong digest is rejected at 401 before any application-layer call.
+// RS256 JWT it signs each webhook with. The JWT's `data` claim
+// carries the raw JSON payload as a string; verification succeeds
+// only when the RS256 signature checks out against Lago's public
+// key AND `data` matches the request body byte-for-byte.
 const lagoSignatureHeader = "X-Lago-Signature"
 
 // maxLagoWebhookBodyBytes caps the body we read from Lago so a
@@ -69,21 +71,22 @@ var lagoEventMapping = map[string]struct {
 
 // LagoWebhook handles POST /webhooks/lago.
 //
-// Request authentication is HMAC-SHA256 over the raw body, keyed by
-// the LAGO_WEBHOOK_SECRET the operator configures in both the Lago
-// admin UI and this service's env — a mismatch means the sender is
-// not Lago. We verify the signature BEFORE parsing the body so a
-// malformed payload from a hostile sender still responds 401, not
-// 400 (returning 400 on a bad body would confirm the endpoint is
-// reachable, inviting signature-replay probing).
+// Request authentication is an RS256 JWT in the X-Lago-Signature
+// header. Lago signs each webhook with its organization-scoped
+// private key; this service verifies with the matching public key
+// fetched at startup from /api/v1/webhooks/public_key on Lago. The
+// JWT's `data` claim MUST equal the raw body as a string — this
+// binds the signature to the payload, so a replay against a
+// different body fails. We verify BEFORE parsing the body so a
+// malformed payload from a hostile sender responds 401, not 400.
 //
 // Status codes:
-//   - 200 OK — event applied, or safely ignored (unknown type, unknown
-//     subscription id). Lago's retry loop stops on 200.
+//   - 200 OK — event applied, or safely ignored (unknown type,
+//     unknown subscription id). Lago's retry loop stops on 200.
 //   - 400 Bad Request — body is not JSON.
-//   - 401 Unauthorized — signature missing or wrong.
-//   - 503 Service Unavailable — webhook secret is unwired; fail closed
-//     rather than accepting unsigned traffic.
+//   - 401 Unauthorized — signature missing, malformed, or wrong.
+//   - 503 Service Unavailable — Lago public key is unwired; fail
+//     closed rather than accepting unsigned traffic.
 //   - 5xx — the DB or audit emit failed.
 func (h *Handler) LagoWebhook(w http.ResponseWriter, r *http.Request) {
 	body, ok := h.authenticateLagoWebhook(w, r)
@@ -115,15 +118,15 @@ func (h *Handler) LagoWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "applied"})
 }
 
-// authenticateLagoWebhook enforces secret-wired + signed-body
+// authenticateLagoWebhook enforces key-wired + signed-body
 // invariants. Returns the raw body on success; writes the error
 // response + returns ok=false on failure so the caller returns
 // without further work.
 func (h *Handler) authenticateLagoWebhook(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	secret := h.accounts.LagoWebhookSecret()
-	if secret == "" {
+	pub := h.accounts.LagoWebhookPublicKey()
+	if pub == nil {
 		writeError(w, h.logger, http.StatusServiceUnavailable, "unavailable",
-			"lago webhook secret is not configured")
+			"lago webhook verification key is not configured")
 		return nil, false
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxLagoWebhookBodyBytes))
@@ -131,7 +134,7 @@ func (h *Handler) authenticateLagoWebhook(w http.ResponseWriter, r *http.Request
 		writeError(w, h.logger, http.StatusBadRequest, "invalid_request", "could not read body")
 		return nil, false
 	}
-	if !verifyLagoSignature(secret, body, r.Header.Get(lagoSignatureHeader)) {
+	if !verifyLagoJWT(pub, body, r.Header.Get(lagoSignatureHeader)) {
 		writeError(w, h.logger, http.StatusUnauthorized, "unauthorized",
 			"invalid or missing "+lagoSignatureHeader)
 		return nil, false
@@ -159,24 +162,51 @@ func mapLagoEvent(payload lagoWebhookPayload) (application.LagoSubscriptionEvent
 	}, false
 }
 
-// verifyLagoSignature compares the HMAC-SHA256 digest of body under
-// secret against the hex-encoded header value in constant time, so a
-// timing side-channel cannot leak byte-wise correctness to a hostile
-// sender. Missing/malformed hex counts as "wrong," never panics.
-func verifyLagoSignature(secret string, body []byte, signatureHex string) bool {
-	if signatureHex == "" {
+// verifyLagoJWT decodes signatureJWT as an RS256 JWT, verifies the
+// signature against pub, and asserts the embedded `data` claim
+// matches body byte-for-byte via constant-time compare. Missing,
+// malformed, wrong-algorithm, wrong-key, or payload-mismatch all
+// return false; nothing panics.
+//
+// We require alg=RS256 explicitly — a lax implementation that
+// accepts whatever `alg` the token claims lets an attacker swap to
+// `none` or to an HMAC with the public key as the shared secret
+// (the classic JWT confusion attack).
+func verifyLagoJWT(pub *rsa.PublicKey, body []byte, signatureJWT string) bool {
+	if signatureJWT == "" {
 		return false
 	}
-	want, err := hex.DecodeString(signatureHex)
-	if err != nil {
+	claims, ok := parseLagoJWT(pub, signatureJWT)
+	if !ok {
 		return false
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	if _, err := mac.Write(body); err != nil {
-		// hash.Hash.Write never returns an error per the stdlib
-		// contract; handle explicitly so a future change to the
-		// upstream signature cannot silently drop the check.
-		return !errors.Is(err, nil)
+	data, ok := claims["data"].(string)
+	if !ok {
+		return false
 	}
-	return hmac.Equal(want, mac.Sum(nil))
+	return subtle.ConstantTimeCompare([]byte(data), body) == 1
+}
+
+// parseLagoJWT runs the RS256 signature check and returns the
+// claims. Split from verifyLagoJWT so the signature + payload-match
+// logic each stays inside the gocyclo budget.
+func parseLagoJWT(pub *rsa.PublicKey, signatureJWT string) (jwt.MapClaims, bool) {
+	parser := jwt.NewParser(
+		jwt.WithValidMethods([]string{"RS256"}),
+		jwt.WithoutClaimsValidation(),
+	)
+	token, err := parser.ParseWithClaims(signatureJWT, jwt.MapClaims{}, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+			return nil, errors.New("unexpected signing method")
+		}
+		return pub, nil
+	})
+	if err != nil || token == nil || !token.Valid {
+		return nil, false
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, false
+	}
+	return claims, true
 }

@@ -3,6 +3,7 @@ module github.com/ocrosby/identity-platform-go/services/entitlements-service
 go 1.26.0
 
 require (
+	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.19.1
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/jedi-knights/go-logging v0.1.0

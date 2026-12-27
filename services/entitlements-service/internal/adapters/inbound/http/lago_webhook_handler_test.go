@@ -3,14 +3,14 @@ package http
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/rand"
+	"crypto/rsa"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/jedi-knights/go-platform/audit"
 	"github.com/jedi-knights/go-platform/testutil"
 
@@ -32,9 +32,19 @@ func accountPlanInputWithLago(accountID, lagoSubID string) ports.ActivateAccount
 	}
 }
 
-const testWebhookSecret = "whsec_abc_test_only"
+// testKeyPair returns a freshly-generated RSA key pair the test can
+// use as a stand-in for Lago's organization keys. 2048 bits keeps
+// test time negligible while matching real-world key size.
+func testKeyPair(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	return priv
+}
 
-func newLagoWebhookHandler(t *testing.T, secret string) (*Handler, *memory.AccountRepository) {
+func newLagoWebhookHandler(t *testing.T, pub *rsa.PublicKey) (*Handler, *memory.AccountRepository) {
 	t.Helper()
 	repo := memory.NewAccountRepository()
 	repo.AddPlan(domain.Plan{
@@ -44,7 +54,7 @@ func newLagoWebhookHandler(t *testing.T, secret string) (*Handler, *memory.Accou
 	accSvc := application.NewAccountService(repo).
 		WithAudit(audit.New(noopSink{}), "entitlements-service").
 		WithPlans(repo).
-		WithLagoWebhookSecret(secret)
+		WithLagoWebhookPublicKey(pub)
 	invSvc := application.NewInviteService(
 		repo, &fakeInviteRepoForHandlerConstruction{}, &fakeEmailForHandlerConstruction{},
 		application.InviteConfig{TTL: 24, SignupURLPattern: "https://example.com/{{token}}"},
@@ -69,13 +79,20 @@ func seedSubscription(t *testing.T, repo *memory.AccountRepository, userID, lago
 	return acc.ID
 }
 
-// signBody produces the HMAC-SHA256 hex digest Lago sends on the
-// X-Lago-Signature header. Replicated here so the test does not pull
-// in the handler's signing code — verification is what we assert.
-func signBody(secret, body string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	return hex.EncodeToString(mac.Sum(nil))
+// signBody produces the RS256 JWT Lago stamps on the
+// X-Lago-Signature header. The JWT's `data` claim MUST equal the
+// raw body byte-for-byte; the handler enforces this binding so a
+// replay against a different body fails signature check.
+func signBody(priv *rsa.PrivateKey, body string) string {
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"data": body,
+		"iss":  "https://jk-lago-api.fly.dev",
+	})
+	signed, err := tok.SignedString(priv)
+	if err != nil {
+		panic(err)
+	}
+	return signed
 }
 
 func doLagoWebhook(t *testing.T, h *Handler, body, signature string) *httptest.ResponseRecorder {
@@ -91,15 +108,12 @@ func doLagoWebhook(t *testing.T, h *Handler, body, signature string) *httptest.R
 }
 
 func TestLagoWebhook_InvoicePaymentSucceededFlipsToActive(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
-	body := `{
-		"webhook_type": "invoice.payment_succeeded",
-		"event_id": "evt_ps_1",
-		"invoice": {"external_subscription_id": "sub-1"}
-	}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"evt_ps_1","invoice":{"external_subscription_id":"sub-1"}}`
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
@@ -110,15 +124,12 @@ func TestLagoWebhook_InvoicePaymentSucceededFlipsToActive(t *testing.T) {
 }
 
 func TestLagoWebhook_InvoicePaymentFailedFlipsToPastDue(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
-	body := `{
-		"webhook_type": "invoice.payment_failed",
-		"event_id": "evt_pf_1",
-		"invoice": {"external_subscription_id": "sub-1"}
-	}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	body := `{"webhook_type":"invoice.payment_failed","event_id":"evt_pf_1","invoice":{"external_subscription_id":"sub-1"}}`
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
@@ -129,15 +140,12 @@ func TestLagoWebhook_InvoicePaymentFailedFlipsToPastDue(t *testing.T) {
 }
 
 func TestLagoWebhook_SubscriptionTerminatedFlipsToCanceled(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
-	body := `{
-		"webhook_type": "subscription.terminated",
-		"event_id": "evt_term_1",
-		"subscription": {"external_id": "sub-1"}
-	}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	body := `{"webhook_type":"subscription.terminated","event_id":"evt_term_1","subscription":{"external_id":"sub-1"}}`
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
@@ -148,15 +156,12 @@ func TestLagoWebhook_SubscriptionTerminatedFlipsToCanceled(t *testing.T) {
 }
 
 func TestLagoWebhook_SubscriptionStartedFlipsToActive(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
-	body := `{
-		"webhook_type": "subscription.started",
-		"event_id": "evt_start_1",
-		"subscription": {"external_id": "sub-1"}
-	}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	body := `{"webhook_type":"subscription.started","event_id":"evt_start_1","subscription":{"external_id":"sub-1"}}`
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body = %s", w.Code, w.Body.String())
@@ -167,7 +172,8 @@ func TestLagoWebhook_SubscriptionStartedFlipsToActive(t *testing.T) {
 }
 
 func TestLagoWebhook_RejectsMissingSignature(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
 	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-1"}}`
@@ -181,12 +187,17 @@ func TestLagoWebhook_RejectsMissingSignature(t *testing.T) {
 	}
 }
 
-func TestLagoWebhook_RejectsBadSignature(t *testing.T) {
-	h, repo := newLagoWebhookHandler(t, testWebhookSecret)
+// A JWT signed with a different RSA key fails RS256 verification
+// against our installed public key — exactly the shape of a payload
+// forged by a party that does not hold Lago's private key.
+func TestLagoWebhook_RejectsWrongKeySignature(t *testing.T) {
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
 	accountID := seedSubscription(t, repo, "user-1", "sub-1")
 
+	imposter := testKeyPair(t) // not the key the handler trusts
 	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-1"}}`
-	w := doLagoWebhook(t, h, body, signBody("wrong-secret", body))
+	w := doLagoWebhook(t, h, body, signBody(imposter, body))
 
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", w.Code)
@@ -196,13 +207,58 @@ func TestLagoWebhook_RejectsBadSignature(t *testing.T) {
 	}
 }
 
-func TestLagoWebhook_UnwiredSecretRespondsServiceUnavailable(t *testing.T) {
-	// Empty webhook secret = operator has not configured it.
+// A valid RS256 signature over a DIFFERENT body than the one posted
+// must still fail — the `data` claim binds the signature to the
+// payload, so a replay attack that swaps the body cannot succeed
+// even if the attacker captured a legitimately-signed JWT.
+func TestLagoWebhook_RejectsPayloadMismatch(t *testing.T) {
+	priv := testKeyPair(t)
+	h, repo := newLagoWebhookHandler(t, &priv.PublicKey)
+	accountID := seedSubscription(t, repo, "user-1", "sub-1")
+
+	signedBody := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-1"}}`
+	postedBody := `{"webhook_type":"subscription.terminated","event_id":"e","subscription":{"external_id":"sub-1"}}`
+	w := doLagoWebhook(t, h, postedBody, signBody(priv, signedBody))
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", w.Code)
+	}
+	if got := repoLagoStatus(t, repo, accountID); got != "" {
+		t.Errorf("row lago_status = %q, want empty (no write on replay)", got)
+	}
+}
+
+// A token that claims alg=none would be "signature-less" if the
+// handler blindly honored the alg header — the classic JWT confusion
+// attack. We require RS256 explicitly, so alg=none (or HS256 with
+// the public key as the HMAC secret) must be rejected.
+func TestLagoWebhook_RejectsAlgNone(t *testing.T) {
+	priv := testKeyPair(t)
+	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
+
+	// jwt.SigningMethodNone requires the magic jwt.UnsafeAllowNoneSignatureType
+	// key to produce an alg=none token — exactly the shape an attacker
+	// would hand-craft.
+	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-1"}}`
+	tok := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"data": body})
+	signed, err := tok.SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if err != nil {
+		t.Fatalf("craft alg=none token: %v", err)
+	}
+	w := doLagoWebhook(t, h, body, signed)
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401 (alg=none must be rejected)", w.Code)
+	}
+}
+
+func TestLagoWebhook_UnwiredKeyRespondsServiceUnavailable(t *testing.T) {
+	// Nil public key = operator has not configured verification.
 	// Fail closed — never accept an unsigned event on prod.
-	h, _ := newLagoWebhookHandler(t, "")
+	h, _ := newLagoWebhookHandler(t, nil)
 
 	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-1"}}`
-	w := doLagoWebhook(t, h, body, signBody("anything", body))
+	w := doLagoWebhook(t, h, body, "anything")
 
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", w.Code)
@@ -210,11 +266,12 @@ func TestLagoWebhook_UnwiredSecretRespondsServiceUnavailable(t *testing.T) {
 }
 
 func TestLagoWebhook_UnknownSubscriptionIs200(t *testing.T) {
-	h, _ := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
 	// No subscription seeded — webhook arrives for an unknown sub.
 
 	body := `{"webhook_type":"invoice.payment_succeeded","event_id":"e","invoice":{"external_subscription_id":"sub-unknown"}}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200 (unknown sub does not loop Lago)", w.Code)
@@ -222,10 +279,11 @@ func TestLagoWebhook_UnknownSubscriptionIs200(t *testing.T) {
 }
 
 func TestLagoWebhook_UnknownEventTypeIs200(t *testing.T) {
-	h, _ := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
 
 	body := `{"webhook_type":"customer.updated","event_id":"e","customer":{"external_id":"c"}}`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200 (ignored types do not loop Lago)", w.Code)
@@ -233,10 +291,11 @@ func TestLagoWebhook_UnknownEventTypeIs200(t *testing.T) {
 }
 
 func TestLagoWebhook_MalformedBodyIs400(t *testing.T) {
-	h, _ := newLagoWebhookHandler(t, testWebhookSecret)
+	priv := testKeyPair(t)
+	h, _ := newLagoWebhookHandler(t, &priv.PublicKey)
 
 	body := `not json`
-	w := doLagoWebhook(t, h, body, signBody(testWebhookSecret, body))
+	w := doLagoWebhook(t, h, body, signBody(priv, body))
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", w.Code)
