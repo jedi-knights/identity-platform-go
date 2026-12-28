@@ -146,6 +146,7 @@ func insertAccountPlan(ctx context.Context, tx pgx.Tx, in ports.ActivateAccountP
 		RETURNING id, account_id, plan_id, valid_from, valid_until,
 		          COALESCE(lago_subscription_id, ''),
 		          trial_ends_at,
+		          COALESCE(lago_status, ''),
 		          created_at, updated_at`
 	row := &domain.AccountPlan{}
 	err := tx.QueryRow(ctx, q,
