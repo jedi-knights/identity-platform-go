@@ -124,6 +124,39 @@ func TestListUserEntitlements_TrialExpiredAfterClockAdvances(t *testing.T) {
 	}
 }
 
+// The seeded resources.code is "<category>:<name>" (e.g. "app:aurora")
+// per aurora-catalog.sql, but the wire claim key is just the app
+// name — auth-server stamps that bare key into the ID token and
+// downstream apps read it that way. Verify the strip happens at the
+// response boundary.
+func TestListUserEntitlements_StripsAppCategoryPrefix(t *testing.T) {
+	// Arrange
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	h, repo := newEntitlementsHandler(t, now)
+	repo.AddAppEntitlement("u-1", domain.AppEntitlement{
+		AppCode:   "app:aurora", // raw resource code, with category prefix
+		AccountID: "acc-1",
+		SeatID:    "seat-1",
+		PlanCode:  "aurora-pro",
+		Tier:      "addon",
+	})
+
+	// Act
+	w := doListEntitlements(t, h, "u-1", "u-1")
+
+	// Assert
+	body := decodeEntitlements200(t, w)
+	if _, ok := body.Apps["aurora"]; !ok {
+		t.Fatalf("response missing stripped-key 'aurora'; apps = %+v", body.Apps)
+	}
+	if _, ok := body.Apps["app:aurora"]; ok {
+		t.Errorf("response still carries unstripped 'app:aurora' key: %+v", body.Apps)
+	}
+	if got := body.Apps["aurora"].AppCode; got != "aurora" {
+		t.Errorf("dto.AppCode = %q, want %q (nested field should match key)", got, "aurora")
+	}
+}
+
 func TestListUserEntitlements_EmptyForUnknownUser(t *testing.T) {
 	// Arrange
 	h, _ := newEntitlementsHandler(t, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))

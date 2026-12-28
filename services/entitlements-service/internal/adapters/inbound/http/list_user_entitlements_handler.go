@@ -2,11 +2,20 @@ package http
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/jedi-knights/go-platform/apperrors"
 
 	"github.com/ocrosby/identity-platform-go/services/entitlements-service/internal/domain"
 )
+
+// appCodeCategoryPrefix is the "<category>:" prefix stored on
+// resources.code (e.g. "app:aurora"). The seed catalog denormalises
+// resources.category into the code for grep-ability inside the DB,
+// but the on-the-wire claim key is just the app name ("aurora"),
+// matching ADR-0028's shape and what auth-server stamps into the
+// ID token's `entitlements` claim.
+const appCodeCategoryPrefix = "app:"
 
 // appEntitlementDTO is the wire shape of one per-(user × app)
 // entitlement. Matches the fields auth-server stamps into the ID
@@ -98,8 +107,9 @@ func (h *Handler) ListUserEntitlements(w http.ResponseWriter, r *http.Request) {
 func toAppEntitlementDTOs(rows []domain.AppEntitlement) map[string]appEntitlementDTO {
 	out := make(map[string]appEntitlementDTO, len(rows))
 	for _, r := range rows {
+		key := strings.TrimPrefix(r.AppCode, appCodeCategoryPrefix)
 		dto := appEntitlementDTO{
-			AppCode:            r.AppCode,
+			AppCode:            key,
 			AccountID:          r.AccountID,
 			SeatID:             r.SeatID,
 			PlanCode:           r.PlanCode,
@@ -115,7 +125,7 @@ func toAppEntitlementDTOs(rows []domain.AppEntitlement) map[string]appEntitlemen
 			s := r.TrialEndsAt.UTC().Format("2006-01-02T15:04:05.000Z")
 			dto.TrialEndsAt = &s
 		}
-		out[r.AppCode] = dto
+		out[key] = dto
 	}
 	return out
 }
