@@ -32,13 +32,19 @@
 #     --resource "https://jk-holocron.internal" \
 #     --scopes "produce:events,consume:orders"
 #
-#   # Authorization-code client for a sign-in flow:
+#   # Authorization-code client for a sign-in flow. The redirect URI
+#   # must match the public origin the user's browser is on when the
+#   # authorization server bounces back — same origin where /auth/login
+#   # set the state cookie. For holocron-ui that is jedi-knights.tech
+#   # (served via jk-api-gateway proxy), NOT jk-api-gateway.fly.dev
+#   # directly, or the state cookie will not accompany the callback and
+#   # /auth/callback 302s to /?auth_error=state_cookie_missing.
 #   scripts/register-oauth-client.sh \
 #     --name "Holocron UI (sign-in)" \
 #     --resource "https://jk-holocron.internal" \
 #     --scopes "admin:*,openid" \
 #     --grant-types "authorization_code" \
-#     --redirect-uris "https://jk-api-gateway.fly.dev/holocron/auth/callback"
+#     --redirect-uris "https://jedi-knights.tech/holocron/auth/callback"
 #
 # On success prints CLIENT_ID / CLIENT_SECRET on stdout (pipeable into a
 # secrets store) and operator guidance on stderr.
