@@ -177,6 +177,68 @@ func validateActivateInputPG(in ports.ActivateAccountPlanInput) error {
 	return nil
 }
 
+// FindActivePlanForAccount returns the account's currently-active
+// account_plan row joined against plans so the Lago sync path can
+// read everything (plan code, trial, lago_subscription_id) in one
+// round-trip. Returns nil (nil error) when no active plan exists.
+func (r *AccountRepository) FindActivePlanForAccount(ctx context.Context, accountID string) (*ports.ActivePlanForSync, error) {
+	if accountID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "account_id is required")
+	}
+	const q = `
+		SELECT ap.id, ap.account_id, ap.plan_id, ap.valid_from, ap.valid_until,
+		       COALESCE(ap.lago_subscription_id, ''),
+		       ap.trial_ends_at,
+		       COALESCE(ap.lago_status, ''),
+		       ap.created_at, ap.updated_at,
+		       p.code
+		FROM account_plans ap
+		JOIN plans p ON p.id = ap.plan_id
+		WHERE ap.account_id = $1 AND ap.valid_until IS NULL
+		LIMIT 1`
+	out := &ports.ActivePlanForSync{}
+	err := r.pool.QueryRow(ctx, q, accountID).Scan(
+		&out.AccountPlan.ID, &out.AccountPlan.AccountID, &out.AccountPlan.PlanID,
+		&out.AccountPlan.ValidFrom, &out.AccountPlan.ValidUntil,
+		&out.AccountPlan.LagoSubscriptionID, &out.AccountPlan.TrialEndsAt,
+		&out.AccountPlan.LagoStatus,
+		&out.AccountPlan.CreatedAt, &out.AccountPlan.UpdatedAt,
+		&out.PlanCode,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find active plan for account: %w", err)
+	}
+	return out, nil
+}
+
+// AttachLagoSubscriptionID writes externalSubscriptionID onto the
+// account_plan row's lago_subscription_id column. Caller passes the
+// value it told Lago to use for external_id; the webhook handler
+// then matches inbound subscription events against this column.
+func (r *AccountRepository) AttachLagoSubscriptionID(ctx context.Context, accountPlanID, externalSubscriptionID string) error {
+	if accountPlanID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "account_plan_id is required")
+	}
+	if externalSubscriptionID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "external_subscription_id is required")
+	}
+	const q = `
+		UPDATE account_plans
+		SET lago_subscription_id = $2, updated_at = NOW()
+		WHERE id = $1`
+	tag, err := r.pool.Exec(ctx, q, accountPlanID, externalSubscriptionID)
+	if err != nil {
+		return fmt.Errorf("attach lago subscription id: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return apperrors.New(apperrors.ErrCodeNotFound, "account plan not found: "+accountPlanID)
+	}
+	return nil
+}
+
 // UpdateLagoStatusBySubscriptionID writes lagoStatus onto the active
 // account_plan whose lago_subscription_id matches, and returns the
 // row's account_id (empty when no match). Empty is the normal state
