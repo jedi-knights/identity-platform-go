@@ -72,6 +72,34 @@ type PlanRepository interface {
 	// (same bytes rewritten). Callers (ApplyLagoSubscriptionEvent) do
 	// not have to deduplicate replays.
 	UpdateLagoStatusBySubscriptionID(ctx context.Context, lagoSubscriptionID, lagoStatus string) (accountID string, err error)
+
+	// FindActivePlanForAccount returns the account's currently-active
+	// account_plan joined against the plan catalog so the Lago sync
+	// path has everything it needs (plan code, trial window, existing
+	// lago_subscription_id) in one round-trip. Returns nil (not an
+	// error) when the account has no active plan — signup auto-
+	// provision may have skipped this account, or a previous plan was
+	// closed.
+	FindActivePlanForAccount(ctx context.Context, accountID string) (*ActivePlanForSync, error)
+
+	// AttachLagoSubscriptionID writes externalSubscriptionID onto the
+	// account_plan row's lago_subscription_id column. Idempotent on a
+	// repeat with the same value; conflict is impossible because the
+	// Lago webhook handler keys off this value — any mismatch between
+	// what we told Lago and what we remember would silently drop
+	// webhooks. Rejected on empty inputs; returns ErrCodeNotFound when
+	// the row id does not exist.
+	AttachLagoSubscriptionID(ctx context.Context, accountPlanID, externalSubscriptionID string) error
+}
+
+// ActivePlanForSync carries the subset of account_plan + plan.code
+// the Lago sync path reads. Dedicated struct (not domain.AccountPlan)
+// so adding future joined fields (plan.trial_days, seat_allowance)
+// is a non-breaking field addition instead of a repository-wide
+// churn.
+type ActivePlanForSync struct {
+	AccountPlan domain.AccountPlan
+	PlanCode    string
 }
 
 // AccountRepository persists Account rows and their owner Seat. The

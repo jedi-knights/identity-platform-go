@@ -166,6 +166,54 @@ func (r *AccountRepository) UpdateLagoStatusBySubscriptionID(_ context.Context, 
 	return "", nil
 }
 
+// FindActivePlanForAccount returns the account's active plan row
+// joined against the seeded plan catalog so callers (EnsureBilling
+// Portal) see plan.code without a second lookup. Returns nil (nil
+// error) when no active plan exists for the account.
+func (r *AccountRepository) FindActivePlanForAccount(_ context.Context, accountID string) (*ports.ActivePlanForSync, error) {
+	if accountID == "" {
+		return nil, apperrors.New(apperrors.ErrCodeBadRequest, "account_id is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.accountPlans[accountID]
+	if !ok || row.ValidUntil != nil {
+		return nil, nil
+	}
+	planCode := ""
+	for _, p := range r.plans {
+		if p.ID == row.PlanID {
+			planCode = p.Code
+			break
+		}
+	}
+	ap := *row
+	ap.TrialEndsAt = cloneTimePtr(row.TrialEndsAt)
+	return &ports.ActivePlanForSync{AccountPlan: ap, PlanCode: planCode}, nil
+}
+
+// AttachLagoSubscriptionID stamps externalSubscriptionID onto the
+// account_plan row's lago_subscription_id. Returns ErrCodeNotFound
+// when no row matches accountPlanID — the postgres adapter returns
+// the same shape so the application layer can rely on one semantic.
+func (r *AccountRepository) AttachLagoSubscriptionID(_ context.Context, accountPlanID, externalSubscriptionID string) error {
+	if accountPlanID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "account_plan_id is required")
+	}
+	if externalSubscriptionID == "" {
+		return apperrors.New(apperrors.ErrCodeBadRequest, "external_subscription_id is required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.accountPlans {
+		if row.ID == accountPlanID {
+			row.LagoSubscriptionID = externalSubscriptionID
+			return nil
+		}
+	}
+	return apperrors.New(apperrors.ErrCodeNotFound, "account plan not found: "+accountPlanID)
+}
+
 // DebugAccountPlanLagoStatus returns the stored lago_status for an
 // account's active plan. Test-only — the port surface is kept
 // minimal. Returns empty string when no active plan exists.
@@ -174,6 +222,18 @@ func (r *AccountRepository) DebugAccountPlanLagoStatus(accountID string) string 
 	defer r.mu.Unlock()
 	if row, ok := r.accountPlans[accountID]; ok {
 		return row.LagoStatus
+	}
+	return ""
+}
+
+// DebugAccountPlanLagoSubscriptionID returns the stored lago
+// subscription external id for an account's active plan. Test-only.
+// Returns empty string when no active plan exists.
+func (r *AccountRepository) DebugAccountPlanLagoSubscriptionID(accountID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if row, ok := r.accountPlans[accountID]; ok {
+		return row.LagoSubscriptionID
 	}
 	return ""
 }

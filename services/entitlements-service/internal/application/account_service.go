@@ -584,6 +584,9 @@ func (s *AccountService) EnsureBillingPortal(ctx context.Context, userID string)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ensureLagoSubscription(ctx, acc); err != nil {
+		return nil, err
+	}
 	portalURL, err := s.lago.GeneratePortalURL(ctx, acc.ID)
 	if err != nil {
 		return nil, fmt.Errorf("generating portal url: %w", err)
@@ -594,6 +597,62 @@ func (s *AccountService) EnsureBillingPortal(ctx context.Context, userID string)
 		PortalURL:       portalURL,
 		CustomerCreated: created,
 	}, nil
+}
+
+// ensureLagoSubscription upserts a Lago subscription for the
+// account's currently-active plan so the hosted portal has a sub
+// to attach the card to. Without this, the user adds a payment
+// method against a customer that has no subscription, nothing gets
+// billed, and no subscription.started webhook ever fires.
+//
+// Idempotent: Lago upserts by external_id (= account_plans.id);
+// repeat calls are no-ops. The lago_subscription_id column is
+// stamped on first sync so the webhook handler can match inbound
+// events — once stamped, we skip the Lago round-trip on subsequent
+// portal visits.
+//
+// Nil active plan is a soft miss (nothing to sync) — logs nothing,
+// returns nil. Happens when a signup landed but auto-provision
+// skipped the account; EnsureBillingPortal then still returns a
+// portal URL so the user can at least add a card.
+func (s *AccountService) ensureLagoSubscription(ctx context.Context, acc *domain.Account) error {
+	if s.plans == nil {
+		return nil
+	}
+	active, err := s.plans.FindActivePlanForAccount(ctx, acc.ID)
+	if err != nil {
+		return fmt.Errorf("resolving active plan for lago sync: %w", err)
+	}
+	if active == nil || active.AccountPlan.LagoSubscriptionID != "" {
+		return nil
+	}
+	return s.pushLagoSubscription(ctx, acc, active)
+}
+
+// pushLagoSubscription does the Lago round-trip + attach back to the
+// local row. Split from ensureLagoSubscription so the short-circuit
+// preconditions (no plans repo, no active plan, already synced) stay
+// one function and the I/O-heavy path stays another — each inside
+// the gocyclo budget.
+func (s *AccountService) pushLagoSubscription(ctx context.Context, acc *domain.Account, active *ports.ActivePlanForSync) error {
+	externalSubscriptionID := active.AccountPlan.ID
+	trialEndedAt := time.Time{}
+	if active.AccountPlan.TrialEndsAt != nil {
+		trialEndedAt = *active.AccountPlan.TrialEndsAt
+	}
+	if _, err := s.lago.UpsertSubscription(ctx, ports.UpsertSubscriptionInput{
+		ExternalCustomerID:     acc.ID,
+		ExternalSubscriptionID: externalSubscriptionID,
+		PlanCode:               active.PlanCode,
+		SubscriptionAt:         active.AccountPlan.ValidFrom,
+		TrialEndedAt:           trialEndedAt,
+	}); err != nil {
+		return fmt.Errorf("upserting lago subscription: %w", err)
+	}
+	if err := s.plans.AttachLagoSubscriptionID(ctx, active.AccountPlan.ID, externalSubscriptionID); err != nil {
+		return fmt.Errorf("attaching lago subscription id: %w", err)
+	}
+	return nil
 }
 
 // ensureLagoCustomer upserts the Lago customer for acc and persists
