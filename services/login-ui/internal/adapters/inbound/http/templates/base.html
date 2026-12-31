@@ -387,16 +387,18 @@
       .primary:hover { transform: none; }
     }
 
-    /* Mobile nav: on narrow viewports (<560px) the 8-item apex nav
-     * wrapped to 2–3 rows and pushed the h1 ~230px below the fold,
-     * delaying the primary task on an Operate-mode surface. The
-     * wordmark is itself an anchor to `/` and serves as the sole
-     * back-to-apex affordance below this breakpoint; users reach
-     * apex content via the home page. Desktop (≥560px) still shows
-     * the full nav list. */
+    /* Mobile nav: on narrow viewports (<560px) hide About / Contact /
+     * Work but keep the Join the Collective CTA visible — it's the
+     * primary affordance for an unauthed visitor landing on the portal
+     * and the One Accent at rest per DESIGN.md. The wordmark anchors
+     * back to `/` and reaches apex content via the home page. Desktop
+     * (≥560px) shows the full 3-item nav + CTA.
+     * (Was: 8-item SectionPagesMenu list that wrapped to 2–3 rows and
+     * pushed the h1 below the fold. Apex reduced to 3 + CTA in F6,
+     * 2026-12-24, and this masthead now follows suit.) */
     @media (max-width: 559px) {
       .site-nav { padding: 16px 20px 20px; }
-      .nav-items { display: none; }
+      .nav-items > li:not(.nav-cta-item) { display: none; }
     }
     @media (max-width: 420px) {
       .shell { padding: 32px 16px 48px; }
@@ -425,15 +427,22 @@
       <nav class="site-nav" role="navigation">
         <div class="site-nav-inner">
           <a href="/" class="wordmark">The Jedi-Knights Collective</a>
+          {{/* Nav list + CTA match the apex site-navigation.html exactly
+               (About / Contact / Work + Join the Collective). The apex
+               dropped the /en/ subdir in jedi-knights.tech PR #76 and
+               reduced the 10-item SectionPagesMenu to 3 + CTA in F6;
+               the portal masthead was still carrying the pre-F6 8-item
+               list pointed at /en/* paths that now 404. The CTA uses
+               jk-button-primary from /theme/jk.css so the terracotta
+               rest + hover states, 44px tap target, and translateY(-2)
+               lift stay in a single source of truth. */}}
           <ul class="nav-items">
-            <li><a href="/en/about/" title="About Us">About Us</a></li>
-            <li><a href="/en/contact/" title="Contact">Contact</a></li>
-            <li><a href="/en/holocron/" title="Holocron">Holocron</a></li>
-            <li><a href="/en/legal/" title="Legal">Legal</a></li>
-            <li><a href="/en/neovim/" title="Neovim">Neovim</a></li>
-            <li><a href="/en/notes/" title="Notes">Notes</a></li>
-            <li><a href="/en/projects/" title="Projects">Projects</a></li>
-            <li><a href="/en/sports/" title="Sports">Sports</a></li>
+            <li><a href="/about/" title="About">About</a></li>
+            <li><a href="/contact/" title="Contact">Contact</a></li>
+            <li><a href="/work/" title="Work">Work</a></li>
+            <li class="nav-cta-item">
+              <a class="jk-button-primary" href="/portal/sign-up" title="Join the Collective">Join the Collective</a>
+            </li>
           </ul>
         </div>
       </nav>
@@ -447,7 +456,7 @@
       <div class="foot-inner">
         {{block "foot" .}}
           <a href="/">&copy; The Jedi-Knights Collective 2026</a>
-          <span>Trouble? <a href="/en/contact/">Contact the collective.</a></span>
+          <span>Trouble? <a href="/contact/">Contact the collective.</a></span>
         {{end}}
       </div>
     </footer>
