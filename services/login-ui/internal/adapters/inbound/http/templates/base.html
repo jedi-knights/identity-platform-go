@@ -345,6 +345,27 @@
     }
     .primary:active { transform: translateY(0); }
     .primary:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+    /* Deny on the device page sits beside Approve. One Accent reserves
+     * terracotta for the affirmative action, so this is an outline button
+     * at Reading Gray — present and clickable, but not competing. */
+    .secondary {
+      width: 100%;
+      margin-top: 8px;
+      font: inherit;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      color: var(--fg);
+      background: transparent;
+      border: 1px solid var(--line-strong);
+      border-radius: 4px;
+      padding: 14px 22px;
+      cursor: pointer;
+      transition: border-color 150ms ease, color 150ms ease;
+    }
+    .secondary:hover,
+    .secondary:focus-visible {
+      border-color: var(--fg);
+    }
     .primary[aria-busy="true"]::after {
       content: "";
       display: inline-block;
