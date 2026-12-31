@@ -31,13 +31,18 @@ kill_timeout   = "30s"
   # calls (login-ui → auth-server /internal/issue-code; login-ui →
   # identity-service /auth/login), not browser redirects, so the .internal
   # 6PN hostnames are the correct form.
-  LOGIN_UI_AUTH_SERVER_URL      = "http://jk-auth-server.internal:8080"
-  LOGIN_UI_IDENTITY_SERVICE_URL = "http://jk-identity-service.internal:8081"
+  LOGIN_UI_AUTH_SERVER_URL           = "http://jk-auth-server.internal:8080"
+  LOGIN_UI_IDENTITY_SERVICE_URL      = "http://jk-identity-service.internal:8081"
+  # Enables the E7-S3d account switcher at /accounts, which needs both this
+  # and LOGIN_UI_IDENTITY_SERVICE_URL to resolve. Also enables the E5-S2
+  # plan-provisioning composite on the checkout path, which reads the same knob.
+  LOGIN_UI_ENTITLEMENTS_SERVICE_URL  = "http://jk-entitlements-service.internal:8086"
   # LOGIN_UI_AUTH_SERVER_SERVICE_TOKEN is set via `fly secrets set` — must
   # match AUTH_LOGIN_UI_SERVICE_TOKEN on jk-auth-server (shared secret).
-  # LOGIN_UI_ENTITLEMENTS_SERVICE_URL and the LOGIN_UI_BILLING_* vars are
-  # intentionally unset — the switcher and billing routes degrade to 503
-  # until entitlements-service is deployed.
+  # The LOGIN_UI_BILLING_* vars are intentionally unset — /billing/plans and
+  # /portal/dashboard degrade to 503 until a Lago organization API key is
+  # issued. LOGIN_UI_PORTAL_CATALOG_JSON is likewise unset, so /portal/plans
+  # degrades to 503 until the service catalog is composed.
 
 # Public ingress — this is the one service in the stack that terminates
 # browser traffic directly rather than going through api-gateway, because
