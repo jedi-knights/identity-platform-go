@@ -1,22 +1,26 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Device authorization</title>
-</head>
-<body>
-  <h1>Device authorization</h1>
-  {{if .Message}}
-  <p data-testid="message">{{.Message}}</p>
-  {{else}}
-  {{if .Error}}<p role="alert" data-testid="error">{{.Error}}</p>{{end}}
-  <form method="POST" action="{{ path "/device" }}">
-    <label>Code <input type="text" name="user_code" value="{{.UserCode}}" required></label>
-    <label>Email <input type="email" name="email" autocomplete="username"></label>
-    <label>Password <input type="password" name="password" autocomplete="current-password"></label>
-    <button type="submit" name="decision" value="approve">Approve</button>
-    <button type="submit" name="decision" value="deny">Deny</button>
-  </form>
-  {{end}}
-</body>
-</html>
+{{define "title"}}Device authorization{{end}}
+{{define "page-title"}}Device authorization{{end}}
+{{define "page-lede"}}{{if not .Message}}<p class="masthead-lede">Enter the code shown on your device, then approve or deny the request.</p>{{end}}{{end}}
+{{define "content"}}
+{{if .Message}}
+<p data-testid="message" class="notice">{{.Message}}</p>
+{{else}}
+{{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
+<form method="POST" action="{{ path "/device" }}" class="form">
+  <div class="field">
+    <label for="user_code">Code</label>
+    <input id="user_code" type="text" name="user_code" value="{{.UserCode}}" required autocomplete="one-time-code" data-autofocus>
+  </div>
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" type="email" name="email" autocomplete="username">
+  </div>
+  <div class="field">
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" autocomplete="current-password">
+  </div>
+  <button type="submit" name="decision" value="approve" class="primary" data-busy-label="Approving…">Approve</button>
+  <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+</form>
+{{end}}
+{{end}}

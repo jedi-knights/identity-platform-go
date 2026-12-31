@@ -9,11 +9,12 @@ import (
 	"github.com/ocrosby/identity-platform-go/services/login-ui/internal/ports"
 )
 
-// deviceTemplate renders the RFC 8628 device verification page (ADR-0022).
-// Parsed once at init for the same reason as signInTemplate.
-var deviceTemplate = template.Must(template.New("device.html").
+// deviceTemplate renders the RFC 8628 device verification page (ADR-0022)
+// inside base.html, the same shell sign-in uses. Parsed once at init for the
+// same reason as signInTemplate; execute the shell, not the page.
+var deviceTemplate = template.Must(template.New("base.html").
 	Funcs(portalFuncs).
-	ParseFS(templateFS, "templates/device.html"))
+	ParseFS(templateFS, "templates/base.html", "templates/device.html"))
 
 // deviceView is the data the device template renders against.
 type deviceView struct {
@@ -169,7 +170,7 @@ func (h *Handler) deviceWired(w http.ResponseWriter) bool {
 func (h *Handler) renderDevice(w http.ResponseWriter, view deviceView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := deviceTemplate.Execute(w, view); err != nil {
+	if err := deviceTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("device: template execution failed", "error", err)
 	}
 }
