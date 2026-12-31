@@ -185,6 +185,11 @@
     }
     .card > :first-child { margin-top: 0; }
     .card > :last-child { margin-bottom: 0; }
+    /* 520px is a form measure. The record-list pages (accounts, plans,
+     * service catalog, usage) carry rows with an action on the right and
+     * a usage table, none of which fit that column. Opt in via the
+     * card-class block; must stay after .card to win on source order. */
+    .card-wide { max-width: 860px; }
     /* ---- Masthead title band ----
      * Mirrors jk.css's .jk-masthead / .jk-masthead-body: a flex column
      * with a min-height floor, and auto block margins on the body so
@@ -430,6 +435,164 @@
       font-size: 15px;
       color: var(--fg);
     }
+    /* A notice that leads a page needs the same trailing gap .error has;
+     * device's terminal confirmation is the bare .notice and keeps 0. */
+    .notice.banner { margin-bottom: 24px; }
+
+    /* ---- Record-list components ----
+     * The accounts / plans / catalog / usage pages all show rows of
+     * records. They follow .joining-service's editorial rhythm: hairline
+     * separators, no container border or fill, serif row titles. Per
+     * Flat-At-Rest, a row is separated by a rule, never boxed. */
+    .section { margin: 0 0 48px; }
+    .section:last-child { margin-bottom: 0; }
+    .section-title {
+      margin: 0 0 8px;
+      font-family: Athelas, Georgia, "Times New Roman", serif;
+      font-size: 24px;
+      font-weight: 400;
+      color: var(--fg);
+    }
+    .section-desc {
+      margin: 0 0 8px;
+      max-width: 34em;
+      font-size: 15px;
+      color: var(--fg-dim);
+    }
+    .rows { margin: 0; padding: 0; list-style: none; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 0;
+      border-top: 1px solid rgba(0, 0, 0, 0.1);
+    }
+    .row:last-child { border-bottom: 1px solid rgba(0, 0, 0, 0.1); }
+    .row-body { flex: 1 1 16rem; }
+    .row-title {
+      margin: 0;
+      font-family: Athelas, Georgia, "Times New Roman", serif;
+      font-size: 20px;
+      font-weight: 400;
+      color: var(--fg);
+    }
+    .row-meta { margin: 4px 0 0; font-size: 15px; color: var(--fg-dim); }
+    .row-price { margin: 4px 0 0; font-size: 15px; color: var(--fg); }
+    /* The accent here does not breach One Accent: a row shows either a
+     * state marker or an action button, never both, so at most one
+     * terracotta element appears per row. */
+    .row-state {
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    /* Names the body face outright rather than inheriting: the badge
+     * nests inside a serif .row-title, so `inherit` would pick up
+     * Athelas and the Two-Face Headline rule keeps chrome on Avenir. */
+    .badge {
+      display: inline-block;
+      margin-left: 10px;
+      padding: 2px 8px;
+      font-family: "Avenir Next", Avenir, "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+      border: 1px solid var(--line-strong);
+      border-radius: 2px;
+      vertical-align: 0.15em;
+    }
+
+    /* A full-width label so the whole row is a hit target. */
+    .choice {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 20px 0;
+      border-top: 1px solid rgba(0, 0, 0, 0.1);
+      cursor: pointer;
+    }
+    .choice:last-child { border-bottom: 1px solid rgba(0, 0, 0, 0.1); }
+    .choice input[type="checkbox"] {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      margin: 2px 0 0;
+      accent-color: var(--accent);
+    }
+    .choice-body { flex: 1 1 auto; }
+    .choice-title { margin: 0; font-size: 17px; font-weight: 500; color: var(--fg); }
+
+    .usage { width: 100%; margin-top: 16px; border-collapse: collapse; }
+    .usage th {
+      padding: 8px 0;
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      text-align: left;
+      color: var(--fg-dim);
+      border-bottom: 1px solid var(--line-strong);
+    }
+    .usage td {
+      padding: 10px 0;
+      font-size: 15px;
+      color: var(--fg);
+      border-bottom: 1px solid var(--line);
+    }
+    .usage .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* The headline total is set as a figure, not a tinted panel. */
+    .figure { margin: 0 0 40px; }
+    .figure-label {
+      margin: 0;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--fg-dim);
+    }
+    .figure-amount {
+      margin: 4px 0 0;
+      font-size: clamp(2rem, 1.5rem + 2vw, 3rem);
+      font-weight: 200;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg);
+    }
+
+    .empty {
+      padding: 48px 0;
+      text-align: center;
+      font-size: 15px;
+      color: var(--fg-dim);
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      margin-top: 40px;
+    }
+    .actions-end { justify-content: flex-end; }
+    .actions-hint { margin: 0; font-size: 14px; color: var(--fg-dim); }
+    /* (0,2,0) beats .primary's (0,1,0), so the full-width form default
+     * gives way to a row-sized button. */
+    .primary.inline { width: auto; margin-top: 0; padding: 10px 18px; }
+    a.primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+    }
+    /* Load-bearing: `a:hover` at (0,1,1) would otherwise repaint an
+     * anchor-shaped primary button's label --accent-strong on its own
+     * terracotta fill. a.primary:hover is (0,2,1) and wins. */
+    a.primary,
+    a.primary:hover,
+    a.primary:focus-visible { color: var(--accent-ink); }
 
     /* ---- Apex-style footer (full-bleed black band) ---- */
     .foot {
@@ -535,7 +698,7 @@
       </div>
     </header>
     <main class="shell">
-      <section class="card">
+      <section class="card {{block "card-class" .}}{{end}}">
         {{block "content" .}}{{end}}
       </section>
     </main>

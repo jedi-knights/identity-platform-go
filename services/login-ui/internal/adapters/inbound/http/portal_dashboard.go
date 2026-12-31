@@ -109,7 +109,7 @@ func (h *Handler) billingPortalHref(tenantID string) string {
 func (h *Handler) renderPortalDashboard(w http.ResponseWriter, view portalDashboardView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := portalDashboardTemplate.Execute(w, view); err != nil {
+	if err := portalDashboardTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("portal-dashboard: template execution failed", "error", err)
 	}
 }

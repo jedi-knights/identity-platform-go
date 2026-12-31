@@ -68,6 +68,19 @@ func TestPortalPlansGet_RendersCatalogGroupedByService(t *testing.T) {
 	assertContains(t, body, `action="/checkout"`)
 }
 
+func TestPortalPlansGet_RendersInsideSharedChrome(t *testing.T) {
+	// Arrange
+	h := authhttp.NewHandler(nil, nil, noopLogger()).WithPortalCatalog(sampleCatalog())
+	req := httptest.NewRequest(http.MethodGet, "/plans", nil)
+	rec := httptest.NewRecorder()
+
+	// Act
+	h.PortalPlansGet(rec, req)
+
+	// Assert
+	assertSharedChrome(t, rec.Body.String())
+}
+
 func TestPortalPlansGet_EmptyCatalogRendersEmptyState(t *testing.T) {
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithPortalCatalog(&authhttp.PortalCatalog{})
 

@@ -151,7 +151,7 @@ func (h *Handler) accountsWired(w http.ResponseWriter) bool {
 func (h *Handler) renderAccounts(w http.ResponseWriter, view accountsView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := accountsTemplate.Execute(w, view); err != nil {
+	if err := accountsTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("accounts: template execution failed", "error", err)
 	}
 }

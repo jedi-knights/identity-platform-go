@@ -104,6 +104,20 @@ func TestPortalDashboardGet_RendersUsageTotals(t *testing.T) {
 	assertContains(t, body, `$16.00`)
 }
 
+func TestPortalDashboardGet_RendersInsideSharedChrome(t *testing.T) {
+	// Arrange
+	h := authhttp.NewHandler(nil, nil, noopLogger()).
+		WithUsageReader(&fakeUsageReader{summary: sampleSummary()})
+	req := httptest.NewRequest(http.MethodGet, "/dashboard?tenant=t-1", nil)
+	rec := httptest.NewRecorder()
+
+	// Act
+	h.PortalDashboardGet(rec, req)
+
+	// Assert
+	assertSharedChrome(t, rec.Body.String())
+}
+
 func TestPortalDashboardGet_EmptySummaryRendersEmptyState(t *testing.T) {
 	reader := &fakeUsageReader{summary: &ports.UsageSummary{TenantID: "t-1"}}
 	h := authhttp.NewHandler(nil, nil, noopLogger()).WithUsageReader(reader)

@@ -117,6 +117,24 @@ func TestPlansGet_RendersActivePlans(t *testing.T) {
 	}
 }
 
+func TestPlansGet_RendersInsideSharedChrome(t *testing.T) {
+	// Arrange
+	billing := &fakeBilling{
+		listPlansResp: []ports.Plan{
+			{Code: "pro", Name: "Pro", AmountCents: 1900, Currency: "USD", Interval: "monthly"},
+		},
+	}
+	h := newBillingHandler(t, billing)
+	req := httptest.NewRequest(http.MethodGet, "/billing/plans?subject=u-1", nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.PlansGet(w, req)
+
+	// Assert
+	assertSharedChrome(t, w.Body.String())
+}
+
 func TestPlansGet_LagoError_RendersErrorBanner(t *testing.T) {
 	billing := &fakeBilling{listPlansErr: errors.New("lago down")}
 	h := newBillingHandler(t, billing)
