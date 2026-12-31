@@ -1,7 +1,7 @@
 {{define "title"}}Sign in{{end}}
+{{define "page-title"}}Sign in{{end}}
+{{define "page-lede"}}<p class="masthead-lede">Continue to the app you were signing in to.</p>{{end}}
 {{define "content"}}
-<h1>Sign in</h1>
-<p class="lede">Continue to the app you were signing in to.</p>
 {{if .Error}}<p role="alert" data-testid="error" class="error">{{.Error}}</p>{{end}}
 <form method="POST" action="{{ path "/sign-in" }}" data-testid="sign-in-form" class="form">
   <input type="hidden" name="login_challenge" value="{{.LoginChallenge}}">

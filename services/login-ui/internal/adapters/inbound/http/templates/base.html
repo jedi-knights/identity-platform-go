@@ -42,8 +42,6 @@
       --danger-bg: #fef2f2;
       --danger-line: #fecaca;
       --danger-fg: #7f1d1d;
-
-      --masthead-max: 1200px;    /* apex matches ~1200 at wide */
     }
 
     *, *::before, *::after { box-sizing: border-box; }
@@ -78,10 +76,13 @@
       color: rgba(255, 255, 255, 0.9);
       width: 100%;
     }
+    /* Edge-anchored, not centred in a max-width column: the apex nav
+     * is `pv3 ph3 ph4-ns` on a full-bleed row, so its wordmark sits
+     * 32px from the viewport edge at every width. A max-width here
+     * inset the portal wordmark further than the apex one at wide
+     * viewports and the two mastheads failed to line up. */
     .site-nav {
-      max-width: var(--masthead-max);
-      margin: 0 auto;
-      padding: 20px 20px 32px;
+      padding: 16px 32px;
     }
     .site-nav-inner {
       display: flex;
@@ -123,16 +124,46 @@
       flex-wrap: wrap;
       gap: 20px;
     }
-    .nav-items a {
+    /* The :not() guard is load-bearing, not cosmetic. `.nav-items a`
+     * is (0,1,1) and outranks `.jk-button-primary` (0,1,0), so an
+     * unscoped rule here silently takes over the CTA's label color
+     * and jk.css can never style it. 20px matches the apex's
+     * `f5 f4-ns` nav links. */
+    .nav-items a:not(.jk-button-primary) {
       color: rgba(255, 255, 255, 0.9);
-      font-size: 16px;
+      font-size: 20px;
       font-weight: 400;
       letter-spacing: 0.02em;
       text-decoration: none;
       transition: color 150ms ease;
     }
-    .nav-items a:hover,
-    .nav-items a:focus-visible { color: #fff; }
+    .nav-items a:not(.jk-button-primary):hover,
+    .nav-items a:not(.jk-button-primary):focus-visible { color: #fff; }
+
+    /* Fallback for the standalone deploy where /theme/jk.css 404s.
+     * Mirrors jk.css's .jk-button-primary; when jk.css does load its
+     * rule wins on source order (same specificity, loaded later). */
+    .nav-items .jk-button-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 12px 20px;
+      border-radius: 4px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      text-decoration: none;
+      transition: background-color 150ms ease, transform 150ms ease;
+    }
+    .nav-items .jk-button-primary:hover,
+    .nav-items .jk-button-primary:focus-visible {
+      background: var(--accent-strong);
+      color: var(--accent-ink);
+      transform: translateY(-2px);
+    }
 
     /* ---- Main content shell ---- */
     .shell {
@@ -154,23 +185,38 @@
     }
     .card > :first-child { margin-top: 0; }
     .card > :last-child { margin-bottom: 0; }
+    /* ---- Masthead title band ----
+     * Mirrors jk.css's .jk-masthead / .jk-masthead-body: a flex column
+     * with a min-height floor, and auto block margins on the body so
+     * leftover vertical space splits evenly above and below the title
+     * instead of pooling underneath it.
+     *
+     * The h1 is Avenir thin at the DESIGN.md Display clamp, NOT Athelas
+     * — the band is chrome, and the Two-Face Headline rule keeps the
+     * serif for editorial copy. Light-silver (#aaa) over black is the
+     * apex's masthead title color. */
+    .jk-masthead { display: flex; flex-direction: column; min-height: 240px; }
+    .jk-masthead-body { margin-block: auto; padding: 24px 32px; }
     h1 {
-      /* Athelas serif for editorial h1 — matches DESIGN.md's two-face
-       * headline rule (Avenir for chrome, Athelas for editorial). */
-      margin: 0 0 8px;
-      font-family: Athelas, Georgia, "Times New Roman", serif;
-      font-size: 32px;
-      font-weight: 400;
-      letter-spacing: 0;
+      margin: 0;
+      font-family: inherit;
+      font-size: clamp(2.25rem, 2rem + 2.5vw, 5rem);
+      font-weight: 200;
+      letter-spacing: -0.01em;
       line-height: 1.25;
-      color: var(--fg);
+      text-wrap: balance;
     }
-    .lede {
-      margin: 0 0 32px;
-      font-size: 18px;
-      line-height: 1.5;
-      color: var(--fg-dim);
+    .masthead-title { color: var(--fg-faint); }
+    .masthead-lede {
+      margin: 16px 0 0;
       max-width: 34em;  /* Measure-Wide */
+      font-size: 20px;
+      line-height: 1.5;
+      color: rgba(255, 255, 255, 0.8);
+    }
+    @media (min-width: 720px) {
+      .jk-masthead-body { text-align: center; }
+      .masthead-lede { margin-inline: auto; }
     }
 
     /* "What's available" preview above the sign-up form — fixes F6
@@ -336,16 +382,27 @@
       color: var(--fg-dim);
     }
     .links p { margin: 0; }
-    /* Content-area links take the accent as a persistent rest color —
-     * Terracotta Deep (AA-safe on near-white). Hover shifts to the
-     * brighter Honeyed Terracotta as a tactile response. */
+    /* Content-area links rest at Reading Gray and take the accent on
+     * hover only. jk.css reserves a terracotta REST color for naked
+     * markdown anchors inside <article> (`article a:not([class])`);
+     * every other link on the apex — nav, cards, chrome — is #333 at
+     * rest via `a.link.black`. These portal links are chrome, so an
+     * accent rest color put far more terracotta on the page than the
+     * apex shows. The underline carries the affordance instead.
+     *
+     * There is deliberately no `a:visited` rule: at (0,1,1) it ties
+     * `.nav-items a` and wins on source order, which painted the
+     * masthead CTA's label Terracotta Deep on its Terracotta Deep
+     * fill once /portal/sign-up was in history — the label vanished.
+     * Visited links inherit the rule above. */
     a {
-      color: var(--accent);
-      text-decoration: none;
+      color: var(--fg);
+      text-decoration: underline;
+      text-underline-offset: 2px;
       transition: color 150ms ease;
     }
-    a:visited { color: var(--accent); }
-    a:hover { color: var(--accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+    a:hover,
+    a:focus-visible { color: var(--accent-strong); }
 
     .notice {
       margin: 0;
@@ -358,11 +415,9 @@
       background: #000;
       color: rgba(255, 255, 255, 0.7);
       width: 100%;
-      padding: 16px 20px;
+      padding: 16px 32px;  /* matches .site-nav so both bands align */
     }
     .foot-inner {
-      max-width: var(--masthead-max);
-      margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
@@ -397,12 +452,13 @@
      * pushed the h1 below the fold. Apex reduced to 3 + CTA in F6,
      * 2026-12-24, and this masthead now follows suit.) */
     @media (max-width: 559px) {
-      .site-nav { padding: 16px 20px 20px; }
+      .site-nav { padding: 16px 20px; }
+      .jk-masthead-body { padding: 24px 20px; }
+      .foot { padding: 16px 20px; }
       .nav-items > li:not(.nav-cta-item) { display: none; }
     }
     @media (max-width: 420px) {
       .shell { padding: 32px 16px 48px; }
-      h1 { font-size: 28px; }
       .wordmark { font-size: 20px; }
     }
 
@@ -423,7 +479,7 @@
 </head>
 <body>
   <div class="page">
-    <header class="masthead">
+    <header class="masthead jk-masthead">
       <nav class="site-nav" role="navigation">
         <div class="site-nav-inner">
           <a href="/" class="wordmark">The Jedi-Knights Collective</a>
@@ -446,6 +502,16 @@
           </ul>
         </div>
       </nav>
+      {{/* Page title + lede live in the black band, matching the apex
+           site-header.html / page-header.html treatment: thin
+           light-silver display type over black, description in
+           white-80 beneath it. Pages supply them via the page-title
+           and page-lede blocks rather than opening "content" with an
+           <h1>, so every surface wears the same chrome. */}}
+      <div class="jk-masthead-body">
+        <h1 class="jk-type-display masthead-title">{{block "page-title" .}}The Jedi-Knights Collective{{end}}</h1>
+        {{block "page-lede" .}}{{end}}
+      </div>
     </header>
     <main class="shell">
       <section class="card">
