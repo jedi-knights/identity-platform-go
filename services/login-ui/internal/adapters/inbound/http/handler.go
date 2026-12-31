@@ -37,23 +37,19 @@ func portalPath(p string) string { return urlPrefix + p }
 // wiring and lives next to the templates that consume it.
 var portalFuncs = template.FuncMap{"path": portalPath}
 
-// Auth-surface templates (sign-in, sign-up, forgot-password, reset-password)
-// share base.html as their outer shell; each page defines its own
-// "content" block that base.html renders into. Execute the shared
-// "base" template by name so the top-level is unambiguous regardless of
-// the order files land in the parse call.
-//
-// plans and accounts stay stand-alone because they live behind sign-in
-// and will get their own visual pass separately.
+// Every page template shares base.html as its outer shell; each page
+// defines its own "content" block that base.html renders into. Execute
+// the shared "base" template by name so the top-level is unambiguous
+// regardless of the order files land in the parse call.
 var signInTemplate = template.Must(template.New("base.html").
 	Funcs(portalFuncs).
 	ParseFS(templateFS, "templates/base.html", "templates/sign-in.html"))
 
 // plansTemplate renders the post-signin plan-selection page (ADR-0019).
 // Parsed once at init for the same reason as signInTemplate.
-var plansTemplate = template.Must(template.New("plans.html").
+var plansTemplate = template.Must(template.New("base.html").
 	Funcs(portalFuncs).
-	ParseFS(templateFS, "templates/plans.html"))
+	ParseFS(templateFS, "templates/base.html", "templates/plans.html"))
 
 // portalPlansTemplate renders the ADR-0033 service catalog — the
 // multi-select UI prospects use to pick any combination of OAuth /
@@ -61,9 +57,9 @@ var plansTemplate = template.Must(template.New("plans.html").
 // Kept separate from plansTemplate because the two pages render
 // different models (Lago plans vs portal bundles) and operators are
 // expected to run both during the ADR-0033 transition window.
-var portalPlansTemplate = template.Must(template.New("portal-plans.html").
+var portalPlansTemplate = template.Must(template.New("base.html").
 	Funcs(portalFuncs).
-	ParseFS(templateFS, "templates/portal-plans.html"))
+	ParseFS(templateFS, "templates/base.html", "templates/portal-plans.html"))
 
 // portalDashboardTemplate renders the ADR-0033 Phase 2 metered-usage
 // dashboard. The template's FormatCentsUSD call resolves against the
@@ -71,17 +67,17 @@ var portalPlansTemplate = template.Must(template.New("portal-plans.html").
 // no cents-to-dollars math inside the HTML. A future multi-currency
 // variant adds a second formatter; the current single-currency scope
 // matches Lago's "one currency per customer" invariant.
-var portalDashboardTemplate = template.Must(template.New("portal-dashboard.html").
+var portalDashboardTemplate = template.Must(template.New("base.html").
 	Funcs(template.FuncMap{
 		"formatCentsUSD": FormatCentsUSD,
 		"path":           portalPath,
 	}).
-	ParseFS(templateFS, "templates/portal-dashboard.html"))
+	ParseFS(templateFS, "templates/base.html", "templates/portal-dashboard.html"))
 
 // accountsTemplate renders the E7-S3d account switcher.
-var accountsTemplate = template.Must(template.New("accounts.html").
+var accountsTemplate = template.Must(template.New("base.html").
 	Funcs(portalFuncs).
-	ParseFS(templateFS, "templates/accounts.html"))
+	ParseFS(templateFS, "templates/base.html", "templates/accounts.html"))
 
 // signUpTemplate renders the E5-S1 post-signup entry-point form.
 var signUpTemplate = template.Must(template.New("base.html").
@@ -892,7 +888,7 @@ func (h *Handler) PortalGet(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renderPlans(w http.ResponseWriter, view plansView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := plansTemplate.Execute(w, view); err != nil {
+	if err := plansTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("plans: template execution failed", "error", err)
 	}
 }

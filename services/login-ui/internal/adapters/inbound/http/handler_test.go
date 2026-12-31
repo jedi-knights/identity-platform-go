@@ -485,3 +485,24 @@ func TestHandler_WithAudit_NilEmitterPanics(t *testing.T) {
 	}()
 	_ = newSignInHandler(t, &fakeUserAuth{}, &fakeCodeIssuer{}).WithAudit(nil, "login-ui")
 }
+
+// assertSharedChrome checks that a rendered page came through base.html
+// rather than being served as a bare document. Every portal surface is a
+// page of the same site, so each must wear the same chrome.
+//
+// The markers are copy only base.html emits — the wordmark, the masthead
+// CTA, and the footer. Asserting on copy rather than CSS class names keeps
+// this black-box: it survives a restyle or a class rename, and fails only
+// when a template stops consuming the shared layout.
+func assertSharedChrome(t *testing.T, body string) {
+	t.Helper()
+	for _, want := range []string{
+		"The Jedi-Knights Collective",
+		"Trouble?",
+		"Join the Collective",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing shared chrome %q", want)
+		}
+	}
+}

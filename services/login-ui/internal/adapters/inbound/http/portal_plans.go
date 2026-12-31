@@ -148,7 +148,7 @@ func (h *Handler) PortalPlansGet(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renderPortalPlans(w http.ResponseWriter, view portalPlansView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := portalPlansTemplate.Execute(w, view); err != nil {
+	if err := portalPlansTemplate.ExecuteTemplate(w, "base", view); err != nil {
 		h.logger.Error("portal-plans: template execution failed", "error", err)
 	}
 }

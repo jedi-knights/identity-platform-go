@@ -103,6 +103,22 @@ func TestAccountsGet_RendersEmptyState(t *testing.T) {
 	}
 }
 
+func TestAccountsGet_RendersInsideSharedChrome(t *testing.T) {
+	// Arrange
+	seats := &fakeSeatLister{seats: []ports.AccountSeat{
+		{SeatID: "s1", AccountID: "a1", AccountDisplayName: "Personal", Role: "owner"},
+	}}
+	h := newAccountsHandler(seats, &fakeActiveAccount{getResp: "a1"})
+	req := httptest.NewRequest(http.MethodGet, "/accounts?subject=u-solo", nil)
+	w := httptest.NewRecorder()
+
+	// Act
+	h.AccountsGet(w, req)
+
+	// Assert
+	assertSharedChrome(t, w.Body.String())
+}
+
 func TestAccountsGet_RendersSingleAccountView(t *testing.T) {
 	seats := &fakeSeatLister{seats: []ports.AccountSeat{
 		{SeatID: "s1", AccountID: "a1", AccountDisplayName: "Personal", Role: "owner"},

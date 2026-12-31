@@ -55,11 +55,6 @@ func TestDeviceGet_RendersFormWithUserCodePrefilled(t *testing.T) {
 	}
 }
 
-// The device page is a user-facing surface of the same portal as sign-in, so
-// it must render inside the shared site chrome rather than as a bare form.
-// Asserting on the wordmark and footer copy — which only base.html emits —
-// keeps this black-box: it survives a CSS class rename, and fails if the
-// template stops consuming the shared layout.
 func TestDeviceGet_RendersInsideSharedChrome(t *testing.T) {
 	// Arrange
 	h := newDeviceHandler(t, &fakeUserAuth{}, &fakeDeviceDecider{})
@@ -70,16 +65,7 @@ func TestDeviceGet_RendersInsideSharedChrome(t *testing.T) {
 	h.DeviceGet(w, r)
 
 	// Assert
-	body := w.Body.String()
-	for _, want := range []string{
-		"The Jedi-Knights Collective",
-		"Trouble?",
-		"Join the Collective",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("device page is missing shared chrome %q", want)
-		}
-	}
+	assertSharedChrome(t, w.Body.String())
 }
 
 func TestDeviceGet_Degraded_Returns503(t *testing.T) {
