@@ -59,8 +59,10 @@ func TestMetadataHandler_OAuthMetadata_ReturnsOK(t *testing.T) {
 	if err := json.NewDecoder(w.Body).Decode(&body); err != nil {
 		t.Fatalf("decode body: %v", err)
 	}
-	if body.Issuer != "auth-server" {
-		t.Errorf("issuer = %q, want %q", body.Issuer, "auth-server")
+	// RFC 8414 §2 issuer is an https URL, resolved from PublicBaseURL
+	// when no OIDC issuer is configured (ADR-0020).
+	if body.Issuer != "https://auth.example.com" {
+		t.Errorf("issuer = %q, want %q", body.Issuer, "https://auth.example.com")
 	}
 	if body.TokenEndpoint != "https://auth.example.com/oauth/token" {
 		t.Errorf("token_endpoint = %q", body.TokenEndpoint)
