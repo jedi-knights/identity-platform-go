@@ -90,9 +90,25 @@ The `iss` value is whatever the OIDC discovery document advertises as `issuer`.
 
 `cfg.JWT.OIDCIssuer` empty ⇒ OIDC mode is off, no OIDC discovery document is served, and the authorization response omits `iss` entirely (unchanged "omit-when-empty" behaviour, now driven by OIDCIssuer instead of JWT.Issuer). Operators running non-OIDC deployments who still want RFC 9207 protection should set `AUTH_JWT_OIDC_ISSUER` even if they do not emit ID tokens — the value is used only as the AS identifier in discovery and in the `iss` response parameter.
 
-### Known adjacent issue (not part of this change)
+### Known adjacent issue — closed by the amendment below
 
 The RFC 8414 `/.well-known/oauth-authorization-server` metadata document still sources its `issuer` field from `cfg.JWT.Issuer`, producing `"issuer": "identity-platform"` — a non-URL value that violates RFC 8414 §2's requirement that `issuer` be an `https://` URL. No current integration consumes that endpoint (every current client uses OIDC discovery), so this amendment does not touch it; a follow-up aligning the oauth-authorization-server document's `issuer` with `OIDCIssuer` closes that gap.
+
+## Amendment — RFC 8414 issuer is an https URL
+
+**Date**: 2027-01-01
+
+Closes the adjacent issue recorded above. `MetadataBuilder.base()` sourced the OAuth document's `issuer` from `cfg.JWT.Issuer` directly; it now calls `MetadataBuilder.oauthIssuer()`, which resolves in this order:
+
+1. **`OIDCIssuer`**, when set. A deployment serving both discovery documents advertises exactly one authorization-server identifier, and it is the same value the amendment above established as the RFC 9207 `iss`. RFC 9207 §2 defines the response `iss` *as* the RFC 8414 §2 identifier, so any disagreement between these two documents was the same defect in a second place.
+2. **`PublicBaseURL`**, for a non-OIDC deployment. This is the origin the well-known path is served from, so RFC 8414 §3 resolution from the advertised issuer round-trips back to this server.
+3. **`cfg.JWT.Issuer`**, only when neither is configured. Preserves the pre-amendment value rather than emitting an empty `issuer`; a deployment reaching this branch has no https identifier to advertise and is misconfigured for RFC 8414 regardless.
+
+`cfg.JWT.Issuer` remains the token-claim `iss`, unchanged — the two values stay conceptually separate, exactly as the amendment above argued.
+
+The builder does not validate that the resolved value is a well-formed https URL. Both candidate inputs are URLs by construction, and a malformed one is an operator configuration error that belongs in a startup check, not in a per-request metadata build.
+
+**Why this was safe to change.** The original note's reasoning still held at the time of the fix: no integration consumes `/.well-known/oauth-authorization-server`. It stops holding the moment [ADR-0032](0032-client-id-metadata-documents.md) ships, because MCP's discovery order reads `client_id_metadata_document_supported` from that exact document to choose between CIMD and DCR — which is why this landed ahead of it rather than alongside it.
 
 ## References
 

@@ -26,8 +26,11 @@ func TestMetadataBuilder_OAuthMetadata_BaseFields(t *testing.T) {
 	b := newBuilder(t, nil)
 	md := b.OAuthMetadata()
 
-	if md.Issuer != "auth-server" {
-		t.Errorf("issuer = %q, want %q", md.Issuer, "auth-server")
+	// RFC 8414 §2 requires an https URL, so with no OIDCIssuer set the
+	// document advertises PublicBaseURL — not JWTConfig.Issuer's bare
+	// "auth-server" label. See oauthIssuer and ADR-0020.
+	if md.Issuer != "https://auth.example.com" {
+		t.Errorf("issuer = %q, want %q", md.Issuer, "https://auth.example.com")
 	}
 	if md.AuthorizationEndpoint != "https://auth.example.com/oauth/authorize" {
 		t.Errorf("authorization_endpoint = %q", md.AuthorizationEndpoint)
@@ -236,8 +239,8 @@ func TestMetadataBuilder_OIDCMetadata_OmitsUserInfoWhenDisabled(t *testing.T) {
 func TestMetadataBuilder_OIDCMetadata_FallsBackWhenOIDCDisabled(t *testing.T) {
 	b := newBuilder(t, nil)
 	md := b.OIDCMetadata()
-	if md.Issuer != "auth-server" {
-		t.Errorf("issuer = %q, want OAuth issuer when OIDC disabled", md.Issuer)
+	if md.Issuer != "https://auth.example.com" {
+		t.Errorf("issuer = %q, want the OAuth issuer when OIDC disabled", md.Issuer)
 	}
 	if md.UserInfoEndpoint != "" {
 		t.Errorf("userinfo_endpoint = %q, want empty", md.UserInfoEndpoint)
@@ -417,5 +420,45 @@ func TestMetadataBuilder_OAuthMetadata_GrantsExcludeDeviceCodeWithoutLoginUI(t *
 	md := b.OAuthMetadata()
 	if slices.Contains(md.GrantTypesSupported, "urn:ietf:params:oauth:grant-type:device_code") {
 		t.Errorf("grant_types_supported = %v, must not include device_code without login-ui", md.GrantTypesSupported)
+	}
+}
+
+// TestMetadataBuilder_OAuthMetadata_IssuerIsHTTPSURL pins RFC 8414 §2's
+// requirement that the OAuth metadata document's issuer be an https URL.
+// Before this fix the field echoed JWTConfig.Issuer verbatim, producing
+// "identity-platform" — see ADR-0020's "Known adjacent issue".
+func TestMetadataBuilder_OAuthMetadata_IssuerIsHTTPSURL(t *testing.T) {
+	// Arrange
+	b := newBuilder(t, func(c *application.MetadataBuilderConfig) {
+		c.Issuer = "identity-platform"
+		c.OIDCIssuer = "https://oidc.example.com"
+	})
+
+	// Act
+	md := b.OAuthMetadata()
+
+	// Assert
+	if md.Issuer != "https://oidc.example.com" {
+		t.Errorf("issuer = %q, want the OIDC issuer so both documents agree", md.Issuer)
+	}
+}
+
+// TestMetadataBuilder_OAuthMetadata_IssuerFallsBackToPublicBaseURL covers
+// the non-OIDC deployment: OIDCIssuer is empty, so the only https origin
+// the builder holds is PublicBaseURL — which is also the identifier that
+// makes RFC 8414 §3's well-known path resolve back to this server.
+func TestMetadataBuilder_OAuthMetadata_IssuerFallsBackToPublicBaseURL(t *testing.T) {
+	// Arrange
+	b := newBuilder(t, func(c *application.MetadataBuilderConfig) {
+		c.Issuer = "identity-platform"
+		c.OIDCIssuer = ""
+	})
+
+	// Act
+	md := b.OAuthMetadata()
+
+	// Assert
+	if md.Issuer != "https://auth.example.com" {
+		t.Errorf("issuer = %q, want the trimmed public base URL", md.Issuer)
 	}
 }

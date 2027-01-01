@@ -153,13 +153,43 @@ func (b *MetadataBuilder) OIDCMetadata() *domain.AuthorizationServerMetadata {
 	return md
 }
 
+// oauthIssuer resolves the RFC 8414 §2 issuer identifier for the OAuth
+// metadata document. §2 requires an https URL with no query or fragment.
+// JWTConfig.Issuer is a bare token-claim label ("identity-platform"), so
+// it is the last resort rather than the first choice — preferring it is
+// what produced the §2 violation ADR-0020 recorded as a known adjacent
+// issue.
+//
+// Precedence is OIDCIssuer, then PublicBaseURL:
+//
+//   - OIDCIssuer wins so a deployment serving both discovery documents
+//     advertises exactly one authorization-server identifier, and that
+//     identifier is the same value RFC 9207 echoes as iss on every
+//     authorization response (ADR-0020).
+//   - PublicBaseURL is the non-OIDC fallback because it is the origin the
+//     well-known path is served from, so RFC 8414 §3 resolution from the
+//     advertised issuer round-trips back to this server.
+//
+// Both are already https URLs by construction; neither is validated here,
+// because a bad value is an operator config error that belongs at startup,
+// not a per-request branch.
+func (b *MetadataBuilder) oauthIssuer() string {
+	if b.oidcIssuer != "" {
+		return b.oidcIssuer
+	}
+	if b.publicBaseURL != "" {
+		return b.publicBaseURL
+	}
+	return b.issuer
+}
+
 // base composes the fields shared between the OAuth and OIDC documents.
 // Conditional fields are populated based on the builder's snapshot of
 // runtime config so the metadata reflects the live wiring rather than
 // the operator's intent.
 func (b *MetadataBuilder) base() *domain.AuthorizationServerMetadata {
 	md := &domain.AuthorizationServerMetadata{
-		Issuer:                b.issuer,
+		Issuer:                b.oauthIssuer(),
 		AuthorizationEndpoint: b.publicBaseURL + "/oauth/authorize",
 		TokenEndpoint:         b.publicBaseURL + "/oauth/token",
 		IntrospectionEndpoint: b.publicBaseURL + "/oauth/introspect",
